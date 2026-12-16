@@ -137,3 +137,71 @@ ruff format --check worldline tests
 真实 MuJoCo 测试需要 `rua` extra；核心契约、目录适配、数据和训练计划测试只需要 Python 3.12。
 GitHub Actions 配置保存在 [CI 模板](ci/worldline.yml)，安装 MuJoCo 后运行全部平台测试和 Ruff。
 模板可复制到 `.github/workflows/worldline.yml` 注册自动 workflow。正式 GPU benchmark 和模型训练性能需在对应资源节点另行验收。
+
+### LIBERO 定点对照
+
+在独立 LIBERO Python 环境里运行以下入口。该环境须配置好官方初态和渲染器，
+模型服务须支持双图 Chat Completions，并注册名为 `Qwen3.5-9B` 的模型。
+
+```bash
+PYTHONPATH=. python examples/integrations/libero/evaluate.py \
+  --endpoint http://127.0.0.1:8000 --output runs/libero-feedback \
+  --mode feedback --case libero_spatial 2 9 --turns 40
+```
+
+在相同任务、初态和推理配置下，用独立输出目录分别运行 `baseline`、`format`、
+`feedback`。三组共享归一化七维 OSC 动作和四步执行预算。`format` 额外接受
+JSON 代码块。`feedback` 还提供相机画面中的近似世界轴方向、动作尺度和上一条
+动作的实测位移。模拟器独立给出结果。计划、逐轮轨迹和报告写到指定目录。
+这些定点对照用于小样本验证，不能据此估计完整套件成功率。
+
+`--mode pose` 接受命名 JSON 字段 `dx_cm`、`dy_cm`、`dz_cm`、
+`rx_rad`、`ry_rad`、`rz_rad` 和 `gripper`。平移沿世界坐标轴，
+旋转是世界坐标系下的轴角增量，夹爪接受 `hold`、`open` 或 `close`。
+位姿模式默认要求模型服务支持 Chat Completions 的 JSON 对象输出约束。
+执行器将增量转换为固定目标，再用 LIBERO 的 OSC 控制器闭环追踪。
+每个目标最多执行 24 个控制步，并受每局总控制步预算限制。反馈记录实测位移、
+目标误差、夹爪命令和关节位置，以及动作结束原因。每轮观测、动作回复和执行结果进入会话，
+图像以内容哈希归档。默认发送当前双图，使用 `--context-images 4` 额外保留上一轮双图。
+使用相同的 `--case` 和 `--turns` 对比 `feedback` 与 `pose` 可保持每局总控制步预算一致。
+
+
+位姿模式的 `--action-format json-object` 使用服务端 JSON 对象约束，
+`--action-format final-block` 从回复末尾解析单个完整的 JSON 代码块。两种格式
+均可独立搭配 `--reasoning`。为兼容已有命令，省略 `--action-format` 时，
+开启思考默认选末尾代码块，关闭思考默认选 JSON 对象。截断消耗一个模型轮次。
+评测轨迹记录回复结束原因、请求消息数量及实际发送的图像引用。
+
+状态用厘米报告末端位置和夹爪开度，用弧度报告轴角。反馈同时提供实际位姿、
+逐轴有符号的平移与旋转残差，以及实测夹爪开度变化。开度变化本身无法确认抓取。
+做思考配对实验时可固定 `--action-format final-block --output-tokens 1024`，
+只在实验组添加 `--reasoning`。`--turns` 控制模型决策次数，
+`--control-steps` 可独立指定每局物理控制步数，缺省仍为轮数的四倍。
+四图实验要求推理服务允许每个请求携带四张图像。
+
+```bash
+PYTHONPATH=. python examples/integrations/libero/reference_pick.py
+```
+
+参考验收固定使用 Spatial 任务 2 的初态 9。它在独立脚本中读取模拟器物体位置，
+通过同一个位姿执行器验证夹合、抬升、搬运、释放及 LIBERO 成功判定。
+
+位姿评测可通过 `--context-tokens` 限制单次请求的输入和输出总量，通过
+`--episode-tokens` 限制整局累计用量。这两个选项使用 vLLM 的 `/tokenize`
+预检图文输入，并缩减本轮输出上限。累计预算还要求生成端返回实际 token 用量。
+`--reasoning --thinking-tokens 256 --output-tokens 512` 限制推理部分，
+给最终动作块预留输出空间。服务端需支持思考预算并配置 Qwen 推理解析器。
+报告记录整局终止原因与首条有效动作的时间和用量，逐轮日志记录截断和解析错误。
+
+使用 `--context-overflow trim --context-tokens 4096` 可按服务端 tokenizer 的实际计数
+删除最早的完整交互，优先保留系统指令、当前观测和最近一轮动作及反馈。每次裁剪后
+重新计数。保留内容仍超限时会缩减输出预算或按上下文预算终止。默认的 `stop` 模式
+沿用原来的预算行为。裁剪仅影响请求，完整会话与图像保存在轨迹和媒体目录。
+
+采集训练轨迹和运行评测都使用同一个位姿入口。用一份经过审核的 JSON 清单声明互不
+重叠的 `train` 和 `evaluation` 数组，每项是 `[suite, task_index, initial_state_index]`。
+训练采集必须指定 `--split train --split-manifest <manifest.json>`，评测可指定
+`--split evaluation --split-manifest <manifest.json>` 来复用同一划分。
+两种用途都写出标准 Worldline 轨迹与带可信结果的记录，可用
+`python -m worldline export <run-dir> --format rl --output <data.jsonl>`
+或 `--format sft` 导出。导出器会排除评测轨迹。此入口负责采集，权重更新由独立训练器完成。
