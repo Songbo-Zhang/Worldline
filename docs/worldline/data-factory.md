@@ -152,7 +152,7 @@ max_samples_per_task = 10
 
 采集器 ID 不同可以在同一任务/seed 上比较教师；偏好配对还要求环境、有效预算、Harness 配置和初始 prompt 一致。模型名称不影响可比较性，改变其他配置可能使偏好集为空。endpoint 的 revision 由部署者填写并确保其真实性，不能靠模型别名证明权重未变。
 
-`max_turns` 质量规则使用实际归档的 assistant 消息轮数，包含终止回答；actions 由运行器公开工具计数。SFT 默认只收成功轨迹，RL 保留可信成功和失败，偏好只配可比较的正负例。test/evaluation/held-out、基础设施错误和被替代 attempts 被排除；validation 保持独立划分，不会进入 train。显式划分优先，工厂不重新随机划分已声明的来源。来源、初始化声明、工厂签名、环境/Harness/Worldline 版本继续进入导出样本的 provenance。
+`max_turns` 质量规则使用实际归档的 assistant 消息轮数，包含终止回答；actions 由运行器公开工具计数。SFT 默认只收成功轨迹，并排除结果明确记录了非法动作的轨迹。SFT 样本配额只计算符合准入条件的记录。RL 保留可信成功和失败，偏好只配可比较的正负例。test/evaluation/held-out、基础设施错误和被替代 attempts 被排除；validation 保持独立划分，不会进入 train。显式划分优先，工厂不重新随机划分已声明的来源。来源、初始化声明、工厂签名、环境/Harness/Worldline 版本继续进入导出样本的 provenance。
 
 ## 恢复与发布
 

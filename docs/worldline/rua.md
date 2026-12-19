@@ -160,7 +160,7 @@ JSON 代码块。`feedback` 还提供相机画面中的近似世界轴方向、�
 旋转是世界坐标系下的轴角增量，夹爪接受 `hold`、`open` 或 `close`。
 位姿模式默认要求模型服务支持 Chat Completions 的 JSON 对象输出约束。
 执行器将增量转换为固定目标，再用 LIBERO 的 OSC 控制器闭环追踪。
-每个目标最多执行 24 个控制步，并受每局总控制步预算限制。反馈记录实测位移、
+原生默认每个目标最多执行 50 个控制步，并受每局总控制步预算限制。反馈记录实测位移、
 目标误差、夹爪命令和关节位置，以及动作结束原因。每轮观测、动作回复和执行结果进入会话，
 图像以内容哈希归档。默认发送当前双图，使用 `--context-images 4` 额外保留上一轮双图。
 使用相同的 `--case` 和 `--turns` 对比 `feedback` 与 `pose` 可保持每局总控制步预算一致。
@@ -183,7 +183,7 @@ JSON 代码块。`feedback` 还提供相机画面中的近似世界轴方向、�
 PYTHONPATH=. python examples/integrations/libero/reference_pick.py
 ```
 
-参考验收固定使用 Spatial 任务 2 的初态 9。它在独立脚本中读取模拟器物体位置，
+参考验收默认使用 Spatial 任务 2 的初态 9。它在独立脚本中读取模拟器物体位置，
 通过同一个位姿执行器验证夹合、抬升、搬运、释放及 LIBERO 成功判定。
 
 位姿评测可通过 `--context-tokens` 限制单次请求的输入和输出总量，通过
@@ -204,4 +204,89 @@ PYTHONPATH=. python examples/integrations/libero/reference_pick.py
 `--split evaluation --split-manifest <manifest.json>` 来复用同一划分。
 两种用途都写出标准 Worldline 轨迹与带可信结果的记录，可用
 `python -m worldline export <run-dir> --format rl --output <data.jsonl>`
-或 `--format sft` 导出。导出器会排除评测轨迹。此入口负责采集，权重更新由独立训练器完成。
+或 `--format sft` 导出。导出器会排除评测轨迹。新采集的回合如果含有解析失败或截断的动作，
+即使最终完成任务，也会从 SFT 导出排除，完整轨迹仍可用于诊断。此入口负责采集，权重更新由独立训练器完成。
+
+### TurboRUA 兼容复评
+
+用 `evaluate.py --mode pose --turborua-controller /path/to/controller.py` 启用兼容执行。
+控制器文件取自 TurboRUA 修订 `742b00148a5af9113363fac0a7cffbd7c36c4d7a`
+的 `turborua/envs/libero/controller.py`，加载时校验 SHA-256。
+模式接受七字段位姿动作，平移上限为每轴 60 cm，旋转上限为每轴 3.2 rad。
+机械臂经 10 步张爪初始化，随后使用 TurboRUA 控制器执行。
+LIBERO Spatial 的上游每局预算为 220 步，通过 `--control-steps 220` 指定。
+复评可用 `--model` 选择服务中的基础模型或 adapter，用 `--pose-prompt` 加载训练时的系统提示词。
+配对时为两个模型传入同一份 `--split-manifest` 和相同的预算。
+
+### 原生位姿执行预算对照
+
+原生位姿入口支持 `--target-steps`，省略时稳定模式使用 50 步，
+`--legacy-pose` 使用旧版 24 步。用同一组初态和
+`--control-steps 220` 对照单目标预算时，分别指定 `--target-steps 24`、
+`--target-steps 50` 或 `--target-steps 100`。实际单目标上限为该值和
+整局剩余步数中的较小值，到位或停滞仍可提前结束。运行计划会记录实际配置。
+
+原生稳定跟踪是默认位姿模式，也可显式指定 `--stable-pose`。采集和评测使用相同参数。
+该配置开局主动张爪，根据末端速度调整 OSC 增量，并检查夹爪内部命令和指间距
+是否稳定。它默认每目标 50 步，可用 `--target-steps` 覆盖。逐轮反馈记录固定目标、
+实际位姿、剩余误差和夹爪命令是否执行到位。该状态不等同于抓取成功。
+
+加上 `--trace-control` 时，逐轮日志还会保存每个控制步的底层指令和实测状态，适合
+对照回放。启用该选项不会改变策略看到的反馈。
+
+对于使用 `--trace-control` 保存的原生位姿回合，可在同一 LIBERO 环境中运行
+`PYTHONPATH=. python examples/integrations/libero/replay_control.py <episode-dir>`。
+工具检查仿真版本、任务及初态哈希和控制步预算，重放底层指令，并报告首次位姿、
+接触或任务判定分歧。接触对只写入诊断轨迹，不会发送给策略。它验证的是记录的执行过程，不会调用模型。
+参考抓放可以用 `examples/integrations/libero/reference_pick.py --stable-pose` 检查。
+
+原生稳定模式默认使用简化回执和受阻停稳。控制器分别跟踪平移和旋转误差。
+连续 6 个控制步无有效进展，或连续 2 个低速步无有效进展时，控制器将跟踪目标
+固定在当时的实测位姿，停稳后返回。制动计入单目标和整局预算，回执残差仍以
+原请求目标为准。模型收到简化回执，逐轮日志保留完整反馈。
+
+`--osc-full-inertia` 在开局稳定后启用 robosuite OSC 的完整任务空间惯量计算。
+
+对以底座原点为位置基准、使用宽幅动作的 TurboRUA 数据训练版本，可通过
+`--wide-base-origin --pose-prompt <checkpoint-prompt>` 使用对应的模型接口。
+此前的 Spatial 评测使用以下预算，其余解码和上下文参数按评测计划固定。
+
+```text
+--mode pose --wide-base-origin --pose-prompt <checkpoint-prompt>
+--target-steps 50 --control-steps 220 --turns 35
+```
+
+评测结果还会将执行配置写入比较键。更换底层惯量模式、预算、停止条件或仿真版本
+时，即使任务和初态相同，偏好导出也只会配对执行配置一致的回合。
+
+稳定跟踪会区分夹爪已到位、仍在运动和张开受阻。夹爪闭合在物体上时，
+只要控制命令已经到位、指间距稳定，也可结束闭爪动作。夹爪张开途中受阻时，
+位姿到位后，日志记录 `gripper_blocked`，模型收到 `stopped` 和实测夹爪开度。
+
+跨任务的基础动作验收可运行
+`PYTHONPATH=. python examples/integrations/libero/reference_motion.py`。
+它在官方 Spatial 初态上检查平移、旋转、开合夹爪、下探受阻与后撤，
+使用 CPU 仿真并逐场景输出判定和控制步。传 `--legacy-pose` 可在相同的开局
+张爪条件下比较旧控制器。
+
+`reference_pick.py --case TASK INIT --headless` 可跨初态生成本地参考动作。
+`reference_batch.py --output <fixture-dir> --case TASK INIT` 可重复传入 `--case`，
+经正式采集入口运行这些动作，逐局核对 verifier 和控制步重放，再确认只有成功回合
+进入验收用 SFT 文件。该脚本启动的是本地参考策略服务，输出仅用于验收。
+
+`evaluate.py --render-on-demand` 只在请求策略动作时渲染两幅图，底层控制步只更新
+仿真与机器人状态。按需读取的是轮次边界的相机画面，和 robosuite 相机观测的
+子步采样时刻不同。运行计划和执行配置标识会记录此选项。采集和复评若要对照视觉
+策略，应使用同一种图像采样方式。控制指令重放无需相机渲染，可在无显示环境运行。
+
+两个相机采样方式可用 `compare_render_modes.py <reference-episode> <candidate-episode>`
+对照控制轨迹、相机图像哈希和采集耗时。
+
+### 原生位姿执行器验收范围
+
+采用本次默认配置之前，在 robosuite 1.4.0、MuJoCo 2.3.7 的 LIBERO Spatial 仿真中，用本地参考
+策略做了 10 个任务、每任务 2 个官方初态的新旧配对验收。两套配置在相同的
+12 个初态通过 verifier，稳定模式在这些成功配对中少用的控制步中位数为 14。
+独立的批量导出验收覆盖 3 个任务、12 个初态，12 局均可逐步重放，11 局成功
+并导出 11 条 SFT 记录。成功但包含非法动作的额外回合可重放，SFT 导出将其排除。
+这些检查使用本地参考策略，验证执行器与采集链路。

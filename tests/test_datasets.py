@@ -83,6 +83,42 @@ class DatasetExportTest(unittest.TestCase):
             self.assertEqual(pref_record["rejected_reward"], 0.0)
             self.assertTrue((root / "sft.jsonl.manifest.json").is_file())
 
+    def test_sft_excludes_protocol_violations_even_after_task_success(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            make_result(root, "clean", "task-a", "success", 1.0)
+            make_result(root, "invalid-action", "task-b", "success", 1.0)
+            path = root / "runs" / "invalid-action" / "result.normalized.json"
+            result = json.loads(path.read_text())
+            result["metrics"]["invalid_actions"] = 1
+            path.write_text(json.dumps(result))
+
+            sft = export_dataset([root / "runs"], root / "sft.jsonl", format="sft")
+            rl = export_dataset([root / "runs"], root / "rl.jsonl", format="rl")
+            self.assertEqual(sft["records"], 1)
+            self.assertEqual(rl["records"], 2)
+
+    def test_sft_rejections_do_not_consume_the_task_quota(self) -> None:
+        from worldline.learning.quality import QualityPolicy
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            make_result(root, "a-invalid", "task-a", "success", 1.0)
+            make_result(root, "b-clean", "task-a", "success", 1.0)
+            path = root / "runs" / "a-invalid" / "result.normalized.json"
+            result = json.loads(path.read_text())
+            result["metrics"]["invalid_actions"] = 1
+            path.write_text(json.dumps(result))
+
+            sft = export_dataset(
+                [root / "runs"],
+                root / "sft.jsonl",
+                format="sft",
+                quality_policy=QualityPolicy(max_samples_per_task=1),
+            )
+            self.assertEqual(sft["records"], 1)
+            self.assertEqual(sft["load_stats"]["sft_ineligible"], 1)
+
     def test_split_keeps_every_task_in_one_partition(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

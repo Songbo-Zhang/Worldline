@@ -22,15 +22,22 @@ from worldline.adapters.rua.libero import (
     PROTOCOL,
     POSE_PROTOCOL,
     POSE_INSTRUCTIONS,
-    POSE_MAX_STEPS,
+    STABLE_POSE_INSTRUCTIONS,
+    STABLE_POSE_PROTOCOL,
     camera_axes,
     control_feedback,
+    compact_pose_feedback,
     execute_pose,
+    execution_profile_id,
+    native_pose_limits,
     parse_control,
     parse_pose,
     pose_request_options,
     pose_state,
+    use_full_osc_inertia,
 )
+from worldline.adapters.rua import libero as native_libero
+from worldline.adapters.rua import turborua
 from worldline.errors import BudgetExceeded, InvalidAction
 from worldline.harnesses.pose_budget import check_pose_split, fit_pose_context, reported_tokens
 from worldline.results import ArtifactRef, NormalizedResult
@@ -85,6 +92,15 @@ def run_episode(
     split="evaluation",
     split_manifest=None,
     provenance=None,
+    turbo=None,
+    pose_prompt=None,
+    model_name=None,
+    target_steps=None,
+    stable_pose=True,
+    trace_control=False,
+    osc_full_inertia=False,
+    wide_base_origin=False,
+    render_on_demand=False,
 ):
     if split not in {"train", "evaluation"}:
         raise ValueError("invalid episode split")
@@ -92,6 +108,14 @@ def run_episode(
         check_pose_split(split_manifest, split, [(suite_name, task_id, init_index)])
     if split == "train" and mode != "pose":
         raise ValueError("training collection requires pose mode")
+    model_name = model_name or model
+    stable_pose = mode == "pose" and not turbo and stable_pose
+    if mode == "pose" and not turbo:
+        target_steps, _ = native_pose_limits(stable=stable_pose, target_steps=target_steps)
+    default_pose_prompt = STABLE_POSE_INSTRUCTIONS if stable_pose else POSE_INSTRUCTIONS
+    protocol = PROTOCOL
+    if mode == "pose":
+        protocol = turborua.PROTOCOL if turbo else STABLE_POSE_PROTOCOL if stable_pose else POSE_PROTOCOL
     suite = benchmark.get_benchmark_dict()[suite_name]()
     task = suite.get_task(task_id)
     bddl = Path(suite.get_task_bddl_file_path(task_id))
@@ -101,6 +125,7 @@ def run_episode(
         camera_heights=256,
         camera_widths=256,
         camera_names=["agentview", "robot0_eye_in_hand"],
+        use_camera_obs=not render_on_demand,
     )
     episode = root / "episodes" / suite_name / f"task-{task_id:03d}-init-{init_index:03d}"
     episode.mkdir(parents=True, exist_ok=True)
@@ -131,22 +156,40 @@ def run_episode(
         env.seed(seed)
         env.reset()
         obs = env.set_init_state(state)
-        for _ in range(5):
-            obs, *_ = env.step([0, 0, 0, 0, 0, 0, 0])
+        if turbo:
+            obs = turbo.warmup(env)
+        elif stable_pose:
+            for _ in range(10):
+                obs, *_ = env.step([0] * 6 + [-1])
+        else:
+            for _ in range(5):
+                obs, *_ = env.step([0, 0, 0, 0, 0, 0, 0])
+        if osc_full_inertia:
+            use_full_osc_inertia(env.robots[0].controller)
         if env.check_success():
             raise RuntimeError("initial state already satisfies the task")
+        origin = turborua.base_origin(env) if wide_base_origin else None
+        if trace_control:
+            result["initial_pose_after_warmup"] = pose_state(obs)
         history = []
         feedback = None
         with (episode / "trace.jsonl").open("w") as journal:
             for turn in range(turn_limit):
-                view = image_url(obs["agentview_image"])
-                wrist = image_url(obs["robot0_eye_in_hand_image"])
+                if render_on_demand:
+                    view = image_url(env.sim.render(width=256, height=256, camera_name="agentview"))
+                    wrist = image_url(env.sim.render(width=256, height=256, camera_name="robot0_eye_in_hand"))
+                else:
+                    view = image_url(obs["agentview_image"])
+                    wrist = image_url(obs["robot0_eye_in_hand_image"])
                 state_text = {
                     k: np.round(obs[k], 4).tolist()
                     for k in ("robot0_eef_pos", "robot0_eef_quat", "robot0_gripper_qpos")
                 }
                 if pose:
-                    state_text = pose_state(obs)
+                    if turbo or wide_base_origin:
+                        state_text = turbo.state(env, obs) if turbo else turborua.base_origin_state(obs, origin)
+                    else:
+                        state_text = pose_state(obs)
                 guidance = ""
                 if mode in {"feedback", "pose"}:
                     axes = {}
@@ -160,16 +203,19 @@ def run_episode(
                         )
                     guidance = f"\nApproximate image directions for positive world-axis motion: {axes}."
                     if feedback is not None:
-                        guidance += f"\nMeasured response to previous action: {feedback}."
+                        visible_feedback = (
+                            compact_pose_feedback(feedback) if stable_pose and "actual_pose" in feedback else feedback
+                        )
+                        guidance += f"\nMeasured response to previous action: {visible_feedback}."
                 prompt = system + (" " + CONTROL_INSTRUCTIONS if mode == "feedback" else "")
                 if pose:
-                    prompt = POSE_INSTRUCTIONS
+                    prompt = pose_prompt or default_pose_prompt
                     if action_format == "final-block":
                         prompt += " End your reply with exactly one fenced json action block."
                     if not messages:
                         messages.append({"role": "system", "content": prompt})
                 request = dict(
-                    model=model,
+                    model=model_name,
                     temperature=0,
                     seed=seed,
                     max_tokens=output_tokens if pose else 96,
@@ -252,7 +298,7 @@ def run_episode(
                     if pose and choice.get("finish_reason") == "length":
                         raise InvalidAction("response reached the output token limit")
                     action = (
-                        parse_pose(raw, final_block=action_format == "final-block")
+                        (turborua.parse_wide_pose if turbo or wide_base_origin else parse_pose)(raw, final_block=action_format == "final-block")
                         if pose
                         else parse_control(raw)
                         if mode != "baseline"
@@ -293,7 +339,23 @@ def run_episode(
                         else "invalid; reply with one JSON array of seven numbers"
                     )
                 elif pose:
-                    obs, done, feedback = execute_pose(env, obs, action, step_limit - result["policy_steps"])
+                    remaining = step_limit - result["policy_steps"]
+                    if turbo:
+                        obs, done, feedback = turbo.execute(env, obs, action, remaining)
+                    else:
+                        control_trace = [] if trace_control else None
+                        obs, done, feedback = execute_pose(
+                            env, obs, action, remaining,
+                            target_steps=target_steps,
+                            stable=stable_pose,
+                            on_tick=control_trace.append if trace_control else None,
+                        )
+                        if wide_base_origin:
+                            feedback = turborua.base_origin_feedback(
+                                feedback, turborua.base_origin_state(obs, origin), origin
+                            )
+                        if trace_control:
+                            event["control_trace"] = control_trace
                     result["policy_steps"] += feedback["control_steps"]
                     history.append({"action": action, "execution": feedback})
                     event["feedback"] = feedback
@@ -359,7 +421,7 @@ def run_episode(
             trajectory,
             {
                 "schema_version": "worldline.messages/0.2",
-                "protocol": POSE_PROTOCOL,
+                "protocol": protocol,
                 "split": split,
                 "messages": list(messages),
             },
@@ -374,19 +436,26 @@ def run_episode(
             asdict(
                 NormalizedResult(
                     "worldline.result/0.1",
-                    POSE_PROTOCOL,
+                    protocol,
                     uuid4().hex,
                     task_id,
                     result["outcome"],
                     result["reward"],
-                    metrics={"n_turns": result["turns"], "sim_steps": result["policy_steps"]},
+                    metrics={
+                        "n_turns": result["turns"],
+                        "sim_steps": result["policy_steps"],
+                        "invalid_actions": result["invalid_actions"],
+                    },
                     usage={"total_tokens": result["total_tokens"]},
                     artifacts=(ArtifactRef("agent_trace", trajectory.name, trajectory.stat().st_size),),
                     source=str(episode.resolve()),
                     error=result.get("error"),
                     task_version=version,
-                    model=model,
-                    agent=POSE_PROTOCOL,
+                    comparison_key=(
+                        f"{task_id}@{version}:{execution_profile_id(provenance)}" if provenance else None
+                    ),
+                    model=model_name,
+                    agent=protocol,
                     task_metadata={
                         "seed": seed,
                         "split": split,
@@ -424,6 +493,9 @@ def main():
     parser.add_argument("--endpoint", default="http://127.0.0.1:8000")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--mode", choices=("baseline", "format", "feedback", "pose"), required=True)
+    parser.add_argument("--model", default=model)
+    parser.add_argument("--turborua-controller", type=Path, help="Pinned TurboRUA LIBERO controller.py")
+    parser.add_argument("--pose-prompt", type=Path, help="Override the pose system prompt")
     parser.add_argument("--turns", type=int, default=150)
     parser.add_argument("--case", nargs=3, action="append", required=True, metavar=("SUITE", "TASK", "INITIAL_STATE"))
     parser.add_argument("--reasoning", action="store_true", help="Enable Qwen thinking")
@@ -431,6 +503,14 @@ def main():
     parser.add_argument("--output-tokens", type=int)
     parser.add_argument("--action-format", choices=("json-object", "final-block"))
     parser.add_argument("--control-steps", type=int, help="Independent pose control-step budget")
+    parser.add_argument("--render-on-demand", action="store_true", help="Render only when requesting a policy action")
+    parser.add_argument("--trace-control", action="store_true", help="Record native pose control steps in the trace")
+    native_mode = parser.add_mutually_exclusive_group()
+    native_mode.add_argument("--stable-pose", action="store_true", help="Use stable native pose execution (default)")
+    native_mode.add_argument("--legacy-pose", action="store_true", help="Use the original native pose controller")
+    parser.add_argument("--wide-base-origin", action="store_true", help="Use wide pose actions and base-origin observations")
+    parser.add_argument("--osc-full-inertia", action="store_true", help="Use full task-space inertia for stable pose")
+    parser.add_argument("--target-steps", type=int, help="Per-target pose control-step budget for native mode")
     parser.add_argument("--context-tokens", type=int, help="Prompt plus completion budget per request")
     parser.add_argument("--episode-tokens", type=int, help="Cumulative prompt plus completion budget")
     parser.add_argument("--thinking-tokens", type=int, help="vLLM thinking-token budget, reserving 160 output tokens")
@@ -438,6 +518,39 @@ def main():
     parser.add_argument("--split", choices=("train", "evaluation"), default="evaluation")
     parser.add_argument("--split-manifest", type=Path)
     args = parser.parse_args()
+    if (args.turborua_controller or args.pose_prompt) and args.mode != "pose":
+        parser.error("controller and pose prompt options require pose mode")
+    native_pose = args.mode == "pose" and not args.turborua_controller
+    if (args.stable_pose or args.legacy_pose or args.trace_control) and not native_pose:
+        parser.error("--stable-pose, --legacy-pose and --trace-control require native pose mode")
+    args.stable_pose = native_pose and not args.legacy_pose
+    if args.osc_full_inertia and not args.stable_pose:
+        parser.error("--osc-full-inertia requires stable pose")
+    if args.wide_base_origin and (not native_pose or args.pose_prompt is None):
+        parser.error("--wide-base-origin requires native pose mode and a matching --pose-prompt")
+    if args.target_steps is not None:
+        if args.mode != "pose" or args.turborua_controller:
+            parser.error("--target-steps requires native pose mode")
+        if not 1 <= args.target_steps <= 600:
+            parser.error("--target-steps must be between 1 and 600")
+    target_steps = None
+    effective_stall_steps = None
+    if args.mode == "pose":
+        if args.turborua_controller:
+            target_steps = turborua.TARGET_TICKS
+        else:
+            try:
+                target_steps, effective_stall_steps = native_pose_limits(
+                    stable=args.stable_pose,
+                    target_steps=args.target_steps,
+                )
+            except ValueError as error:
+                parser.error(str(error))
+    if args.turborua_controller and args.control_steps is None:
+        parser.error("TurboRUA controller requires an explicit --control-steps budget")
+    turbo = turborua.TurboRUAController(args.turborua_controller) if args.turborua_controller else None
+    prompt = args.pose_prompt.read_text().strip() if args.pose_prompt else None
+    default_pose_prompt = STABLE_POSE_INSTRUCTIONS if args.stable_pose else POSE_INSTRUCTIONS
     if args.context_overflow == "trim" and (args.mode != "pose" or args.context_tokens is None):
         parser.error("context trimming requires pose mode and --context-tokens")
     if args.split == "train" and (args.mode != "pose" or args.split_manifest is None):
@@ -482,16 +595,19 @@ def main():
     if len(set(cases)) != len(cases):
         parser.error("duplicate case")
     with http.open(args.endpoint.rstrip("/") + "/v1/models", timeout=5) as response:
-        if model not in [item["id"] for item in json.load(response)["data"]]:
-            parser.error(f"endpoint must serve {model}")
+        if args.model not in [item["id"] for item in json.load(response)["data"]]:
+            parser.error(f"endpoint must serve {args.model}")
     args.output.mkdir(parents=True, exist_ok=False)
     source = Path(benchmark.__file__).resolve().parent
     write(
         args.output / "plan.json",
         dict(
-            model=model,
+            model=args.model,
             mode=args.mode,
-            protocol=POSE_PROTOCOL if args.mode == "pose" else PROTOCOL,
+            protocol=turborua.PROTOCOL if turbo else STABLE_POSE_PROTOCOL if args.stable_pose else POSE_PROTOCOL if args.mode == "pose" else PROTOCOL,
+            controller_revision=turborua.REVISION if turbo else None,
+            controller_sha256=turborua.CONTROLLER_SHA256 if turbo else None,
+            native_source_sha256=hashlib.sha256(Path(native_libero.__file__).read_bytes()).hexdigest(),
             cases=cases,
             seed=seed,
             split=args.split,
@@ -500,8 +616,16 @@ def main():
             turn_limit=args.turns,
             control_repeat=None if args.mode == "pose" else repeat,
             policy_step_limit=args.control_steps or args.turns * repeat,
-            pose_step_limit=POSE_MAX_STEPS if args.mode == "pose" else None,
-            warmup_ticks=5,
+            pose_step_limit=target_steps,
+            trace_control=args.trace_control,
+            render_on_demand=args.render_on_demand,
+            osc_full_inertia=args.osc_full_inertia,
+            settle_on_stall=args.stable_pose,
+            compact_feedback=args.stable_pose,
+            wide_base_origin=args.wide_base_origin,
+            motion_stall_steps=effective_stall_steps,
+            warmup_ticks=turborua.WARMUP_TICKS if turbo else 10 if args.stable_pose else 5,
+            warmup_gripper="open" if turbo or args.stable_pose else "hold",
             max_output_tokens=output_tokens if args.mode == "pose" else 96,
             reasoning=args.reasoning,
             context_tokens=args.context_tokens,
@@ -512,7 +636,7 @@ def main():
             action_format=action_format if args.mode == "pose" else None,
             image_size=[256, 256],
             temperature=0,
-            prompt=POSE_INSTRUCTIONS if args.mode == "pose" else system,
+            prompt=(prompt or default_pose_prompt) if args.mode == "pose" else system,
             feedback_prompt=CONTROL_INSTRUCTIONS if args.mode == "feedback" else None,
             libero_git=subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip(),
             packages={name: metadata.version(name) for name in ("mujoco", "robosuite", "torch")},
@@ -540,6 +664,15 @@ def main():
                 split=args.split,
                 split_manifest=split_manifest,
                 provenance=provenance,
+                turbo=turbo,
+                pose_prompt=prompt,
+                model_name=args.model,
+                target_steps=target_steps,
+                stable_pose=args.stable_pose,
+                trace_control=args.trace_control,
+                render_on_demand=args.render_on_demand,
+                osc_full_inertia=args.osc_full_inertia,
+                wide_base_origin=args.wide_base_origin,
             )
         )
         write(args.output / "report.json", results)

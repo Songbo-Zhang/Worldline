@@ -273,6 +273,10 @@ def load_episodes(inputs: Sequence[Path], *, allow_unspecified_split=False) -> t
 
 def _sft(episodes: Iterable[Episode], include_failures: bool) -> Iterator[dict[str, Any]]:
     for episode in episodes:
+        # Invalid policy replies remain useful for rollout diagnostics, but are not action targets.
+        invalid_actions = episode.metrics.get("invalid_actions")
+        if type(invalid_actions) is int and invalid_actions > 0:
+            continue
         if episode.outcome != "success" and not include_failures:
             continue
         yield {
@@ -423,6 +427,16 @@ def export_datasets(
                 )
                 counts[name] += 1
 
+            def admit(key):
+                if quality.max_samples_per_task is None:
+                    return True
+                admitted = quotas.get(key, 0)
+                if admitted >= quality.max_samples_per_task:
+                    stats["task_capped"] = stats.get("task_capped", 0) + 1
+                    return False
+                quotas.set(key, admitted + 1)
+                return True
+
             for episode in iter_episodes(
                 inputs, stats, media_store=store, allow_unspecified_split=allow_unspecified_split
             ):
@@ -430,18 +444,17 @@ def export_datasets(
                     stats["quality_rejected"] = stats.get("quality_rejected", 0) + 1
                     continue
                 key = (episode.task_id, episode.task_version, episode.split)
-                admitted = quotas.get(key, 0)
-                if quality.max_samples_per_task is not None and admitted >= quality.max_samples_per_task:
-                    stats["task_capped"] = stats.get("task_capped", 0) + 1
-                    continue
-                quotas.set(key, admitted + 1)
                 if "sft" in outputs:
-                    for record in _sft([episode], include_failures):
+                    record = next(_sft([episode], include_failures), None)
+                    if record is None:
+                        stats["sft_ineligible"] = stats.get("sft_ineligible", 0) + 1
+                    elif admit(("sft", *key)):
                         append("sft", record)
-                if "rl" in outputs:
-                    append("rl", next(_rl([episode])))
-                if spool is not None:
-                    spool.add(episode)
+                if ("rl" in outputs or spool is not None) and admit(key):
+                    if "rl" in outputs:
+                        append("rl", next(_rl([episode])))
+                    if spool is not None:
+                        spool.add(episode)
             if spool is not None:
                 for record in spool.records(max_pairs_per_task):
                     append("preference", record)
