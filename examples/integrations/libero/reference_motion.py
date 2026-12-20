@@ -4,9 +4,7 @@ import argparse
 import json
 
 from worldline.adapters.rua.libero import (
-    POSE_MAX_STEPS,
     ROTATION,
-    STABLE_POSE_TARGET_STEPS,
     TRANSLATION,
     execute_pose,
     parse_pose,
@@ -27,7 +25,7 @@ BLOCKED_DESCENT = (
 BLOCKED_TASKS = {0, 4, 9}
 
 
-def check_case(suite, task, sequence, *, stable):
+def check_case(suite, task, sequence):
     from libero.libero.envs.env_wrapper import ControlEnv
 
     env = ControlEnv(
@@ -51,8 +49,6 @@ def check_case(suite, task, sequence, *, stable):
                 obs,
                 action,
                 remaining,
-                stable=stable,
-                target_steps=STABLE_POSE_TARGET_STEPS if stable else POSE_MAX_STEPS,
             )
             remaining -= feedback["control_steps"]
             rows.append(feedback)
@@ -67,8 +63,7 @@ def main():
     from libero.libero import benchmark
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--legacy-pose", action="store_true")
-    args = parser.parse_args()
+    parser.parse_args()
     suite = benchmark.get_benchmark_dict()["libero_spatial"]()
     passed = True
     for task in range(suite.n_tasks):
@@ -76,7 +71,7 @@ def main():
         if task in BLOCKED_TASKS:
             scenarios.append(("blocked_descent", BLOCKED_DESCENT, ["reached", "stalled", "reached"]))
         for name, sequence, expected in scenarios:
-            rows = check_case(suite, task, sequence, stable=not args.legacy_pose)
+            rows = check_case(suite, task, sequence)
             reasons = [row["reason"] for row in rows]
             matched = reasons == expected
             passed &= matched

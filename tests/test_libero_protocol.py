@@ -36,27 +36,14 @@ class LiberoProtocolTest(unittest.TestCase):
         with self.assertRaises(InvalidAction):
             parse_pose(value.replace('"hold"', '"toggle"'))
 
-    def test_pose_stop_distinguishes_success_stall_and_budget(self):
-        from worldline.adapters.rua.libero import PoseProgress
-
-        progress = PoseProgress(12)
-        self.assertIsNone(progress.update(0.001, 0.01, True))
-        self.assertEqual(progress.update(0.001, 0.01, True), "reached")
-        progress = PoseProgress(12)
-        for _ in range(5):
-            self.assertIsNone(progress.update(0.1, 0.0, True))
-        self.assertEqual(progress.update(0.1, 0.0, True), "stalled")
-        self.assertEqual(PoseProgress(1).update(0.1, 0.0, False), "budget")
-
-    def test_native_pose_defaults_match_legacy_and_stable_overrides(self):
+    def test_native_pose_defaults_and_overrides(self):
         from worldline.adapters.rua.libero import native_pose_limits
 
-        self.assertEqual(native_pose_limits(stable=True), (50, 6))
-        self.assertEqual(native_pose_limits(stable=False), (24, None))
-        self.assertEqual(native_pose_limits(stable=True, target_steps=35), (35, 6))
+        self.assertEqual(native_pose_limits(), (50, 6))
+        self.assertEqual(native_pose_limits(target_steps=35), (35, 6))
         for target in (0, -1, True):
             with self.subTest(target=target), self.assertRaises(ValueError):
-                native_pose_limits(stable=True, target_steps=target)
+                native_pose_limits(target_steps=target)
 
     def test_pose_control_budget_respects_target_and_episode_limits(self):
         from worldline.adapters.rua.libero import pose_control_budget
@@ -123,7 +110,7 @@ class LiberoProtocolTest(unittest.TestCase):
         self.assertIn("qpos", feedback["gripper"])
 
     def test_base_origin_feedback_keeps_world_frame_diagnostics(self):
-        from worldline.adapters.rua.turborua import base_origin_feedback
+        from worldline.adapters.rua.libero import base_origin_feedback
 
         feedback = {
             "actual_pose": {"position_cm": {"x": 1, "y": 2, "z": 3}},

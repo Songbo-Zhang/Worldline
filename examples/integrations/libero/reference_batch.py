@@ -30,16 +30,13 @@ def reference_verdict(rows, exit_code):
     return success
 
 
-def collect_case(root, case, split_path, *, render_on_demand, legacy_pose):
+def collect_case(root, case, split_path, *, render_on_demand):
     task, initial = case
     name = f"task-{task:03d}-init-{initial:03d}"
     run = root / name
     run.mkdir()
     reference_log = run / "reference.log"
-    mode_flags = ["--legacy-pose"] if legacy_pose else []
-    reference_exit = run_script(
-        "reference_pick.py", ["--headless", "--case", str(task), str(initial), *mode_flags], reference_log
-    )
+    reference_exit = run_script("reference_pick.py", ["--headless", "--case", str(task), str(initial)], reference_log)
     rows = [json.loads(line) for line in reference_log.read_text().splitlines() if line.startswith("{")]
     actions = [row["action"] for row in rows if "action" in row]
     if not actions:
@@ -112,7 +109,6 @@ def collect_case(root, case, split_path, *, render_on_demand, legacy_pose):
                     "train",
                     "--split-manifest",
                     str(split_path),
-                    *mode_flags,
                     *(["--render-on-demand"] if render_on_demand else []),
                 ],
                 run / "collection.log",
@@ -138,7 +134,6 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--render-on-demand", action="store_true")
-    parser.add_argument("--legacy-pose", action="store_true")
     args = parser.parse_args()
     cases = [tuple(case) for case in args.case]
     if args.workers < 1 or len(set(cases)) != len(cases) or any(min(case) < 0 for case in cases):
@@ -155,7 +150,6 @@ def main():
                 case,
                 split_path,
                 render_on_demand=args.render_on_demand,
-                legacy_pose=args.legacy_pose,
             ): case
             for case in cases
         }

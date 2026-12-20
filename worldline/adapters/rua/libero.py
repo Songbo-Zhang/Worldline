@@ -78,7 +78,6 @@ POSE_PROTOCOL = "worldline.libero-pose/0.3"
 TRANSLATION = ("dx_cm", "dy_cm", "dz_cm")
 ROTATION = ("rx_rad", "ry_rad", "rz_rad")
 GRIPPER = {"hold": 0, "open": -1, "close": 1}
-POSE_MAX_STEPS = 24
 POSE_REMAINDER_INSTRUCTION = (
     "Remaining translation and rotation in the feedback are signed world-axis corrections from actual to target. "
 )
@@ -234,13 +233,11 @@ def control_contacts(sim):
     return rows
 
 
-def native_pose_limits(*, stable, target_steps=None):
+def native_pose_limits(*, target_steps=None):
     """Resolve and validate native execution limits before opening a simulator."""
     if target_steps is not None and (type(target_steps) is not int or target_steps < 1):
         raise ValueError("target_steps must be a positive integer")
-    if stable:
-        return target_steps or STABLE_POSE_TARGET_STEPS, STABLE_POSE_STALL_STEPS
-    return target_steps or POSE_MAX_STEPS, None
+    return target_steps or STABLE_POSE_TARGET_STEPS, STABLE_POSE_STALL_STEPS
 
 
 def pose_control_budget(remaining_steps, target_steps):
@@ -250,33 +247,6 @@ def pose_control_budget(remaining_steps, target_steps):
     if remaining_steps < 1 or target_steps < 1:
         raise ValueError("control budgets must be positive")
     return min(remaining_steps, target_steps)
-
-
-class PoseProgress:
-    def __init__(self, budget):
-        self.budget = budget
-        self.steps = 0
-        self.settled = 0
-        self.recent_errors = []
-
-    def update(self, position_error, rotation_error, stationary):
-        self.steps += 1
-        if position_error <= 0.005 and rotation_error <= 0.05 and stationary:
-            self.settled += 1
-            if self.settled >= 2:
-                return "reached"
-        else:
-            self.settled = 0
-        error = math.hypot(position_error, 0.1 * rotation_error)
-        self.recent_errors = [*self.recent_errors[-5:], error]
-        if (
-            self.steps >= 6
-            and self.settled == 0
-            and stationary
-            and max(self.recent_errors) - min(self.recent_errors) < 0.001
-        ):
-            return "stalled"
-        return "budget" if self.steps >= self.budget else None
 
 
 class SettlingPoseProgress:
@@ -317,14 +287,13 @@ def execute_pose(
     budget,
     *,
     target_steps=None,
-    stable=True,
     on_tick=None,
 ):
     """Track a fixed target over bounded LIBERO OSC ticks."""
     import numpy as np
     from robosuite.utils import transform_utils as transform
 
-    target_steps, _ = native_pose_limits(stable=stable, target_steps=target_steps)
+    target_steps, _ = native_pose_limits(target_steps=target_steps)
     available = pose_control_budget(budget, target_steps)
     robot = env.robots[0]
     controller = robot.controller
@@ -353,65 +322,49 @@ def execute_pose(
         return target_position - observation[position_key], transform.quat2axisangle(transform.mat2quat(rotation))
 
     tracking_position, tracking_rotation = goal_position, goal_rotation
-    position_tolerance, rotation_tolerance = (0.003, 0.02) if stable else (0.005, 0.05)
-    progress = SettlingPoseProgress(available) if stable else PoseProgress(available)
-    if stable:
-        site = controller.eef_name
-        span = np.array([0.015] * 3 + [0.15] * 3)
-        gripper = env.robots[0].gripper
+    position_tolerance, rotation_tolerance = 0.003, 0.02
+    progress = SettlingPoseProgress(available)
+    site = controller.eef_name
+    span = np.array([0.015] * 3 + [0.15] * 3)
+    gripper = env.robots[0].gripper
 
-        def velocity():
-            return np.concatenate((env.sim.data.get_site_xvelp(site), env.sim.data.get_site_xvelr(site)))
+    def velocity():
+        return np.concatenate((env.sim.data.get_site_xvelp(site), env.sim.data.get_site_xvelr(site)))
 
     def width(observation):
         return abs(float(np.diff(observation[gripper_key])[0]))
 
     position_error, rotation_error = errors(obs, tracking_position, tracking_rotation)
     while True:
-        previous_position = obs[position_key].copy()
-        previous_orientation = obs[orientation_key].copy()
         previous_gripper = obs[gripper_key].copy()
         error = np.concatenate((position_error, rotation_error))
         grip = GRIPPER[action["gripper"]]
-        if stable:
-            command = (error - 0.04 * velocity()) / span
-            if abs(float(gripper.current_action[0]) + grip) < 0.125:
-                grip = 0
-        else:
-            command = error / scale
+        command = (error - 0.04 * velocity()) / span
+        if abs(float(gripper.current_action[0]) + grip) < 0.125:
+            grip = 0
         osc = np.clip(command, -1, 1)
-        previous_width = width(obs) if stable else None
+        previous_width = width(obs)
         native_action = [*map(float, osc), grip]
         obs, _, done, _ = env.step(native_action)
         position_error, rotation_error = errors(obs, tracking_position, tracking_rotation)
-        gripper_status = "complete"
         position_norm = float(np.linalg.norm(position_error))
         rotation_norm = float(np.linalg.norm(rotation_error))
-        if stable:
-            speed = velocity()
-            gripper_status = panda_gripper_state(
-                action["gripper"], float(gripper.current_action[0]), width(obs), width(obs) - previous_width
-            )
-            slow = np.linalg.norm(speed[:3]) < 0.03 and np.linalg.norm(speed[3:]) < 0.15
-            reason = progress.update(
-                position_norm,
-                rotation_norm,
-                slow,
-                gripper_complete=gripper_status != "moving" or action["gripper"] == "hold",
-            )
-            if reason == "brake":
-                tracking_position = obs[position_key].copy()
-                tracking_rotation = transform.quat2mat(obs[orientation_key])
-                position_error, rotation_error = errors(obs, tracking_position, tracking_rotation)
-                reason = None
-        else:
-            orientation_change = 2 * math.acos(min(1.0, abs(float(previous_orientation @ obs[orientation_key]))))
-            stationary = (
-                math.dist(previous_position, obs[position_key]) <= 0.001
-                and orientation_change <= 0.02
-                and math.dist(previous_gripper, obs[gripper_key]) <= 0.001
-            )
-            reason = progress.update(position_norm, rotation_norm, stationary)
+        speed = velocity()
+        gripper_status = panda_gripper_state(
+            action["gripper"], float(gripper.current_action[0]), width(obs), width(obs) - previous_width
+        )
+        slow = np.linalg.norm(speed[:3]) < 0.03 and np.linalg.norm(speed[3:]) < 0.15
+        reason = progress.update(
+            position_norm,
+            rotation_norm,
+            slow,
+            gripper_complete=gripper_status != "moving" or action["gripper"] == "hold",
+        )
+        if reason == "brake":
+            tracking_position = obs[position_key].copy()
+            tracking_rotation = transform.quat2mat(obs[orientation_key])
+            position_error, rotation_error = errors(obs, tracking_position, tracking_rotation)
+            reason = None
         if reason == "reached" and gripper_status == "blocked":
             reason = "gripper_blocked"
         success = bool(env.check_success())
@@ -426,15 +379,14 @@ def execute_pose(
                     "contacts": control_contacts(env.sim),
                     "error_cm": xyz_cm(requested_position_error),
                     "error_rad": requested_rotation_error.tolist(),
-                    **({"braking": progress.braking} if stable else {}),
+                    "braking": progress.braking,
                     "done": bool(done),
                     "success": success,
                     "reason": reason,
                 }
             )
         if success or done or reason:
-            if stable:
-                position_error, rotation_error = errors(obs, goal_position, goal_rotation)
+            position_error, rotation_error = errors(obs, goal_position, goal_rotation)
             state = pose_state(obs)
             return (
                 obs,
@@ -442,16 +394,10 @@ def execute_pose(
                 {
                     **control_feedback(before, obs[position_key], progress.steps),
                     "actual_pose": state,
-                    **(
-                        {
-                            "goal_position_cm": xyz_cm(goal_position),
-                            "goal_orientation_xyzw": transform.mat2quat(goal_rotation).tolist(),
-                            "gripper_command_complete": gripper_status == "complete",
-                            "gripper_status": gripper_status,
-                        }
-                        if stable
-                        else {}
-                    ),
+                    "goal_position_cm": xyz_cm(goal_position),
+                    "goal_orientation_xyzw": transform.mat2quat(goal_rotation).tolist(),
+                    "gripper_command_complete": gripper_status == "complete",
+                    "gripper_status": gripper_status,
                     "remaining_translation_cm": xyz_cm(position_error),
                     "remaining_rotation_rad": dict(
                         zip("xyz", (round(float(v), 4) for v in rotation_error), strict=True)
@@ -470,3 +416,27 @@ def execute_pose(
                     "reason": "task_success" if success else "environment_done" if done else reason,
                 },
             )
+
+
+def base_origin(env):
+    body = env.sim.model.body_name2id("robot0_base")
+    return env.sim.data.body_xpos[body].copy()
+
+
+def base_origin_state(obs, origin):
+    """Report world-axis coordinates relative to the Panda base origin."""
+    return pose_state({**obs, "robot0_eef_pos": obs["robot0_eef_pos"] - origin})
+
+
+def base_origin_feedback(feedback, state, origin):
+    aligned = {**feedback, "actual_pose": state}
+    if "goal_position_cm" in feedback:
+        aligned["goal_position_cm"] = {
+            axis: round(feedback["goal_position_cm"][axis] - 100 * float(offset), 3)
+            for axis, offset in zip("xyz", origin, strict=True)
+        }
+    return aligned
+
+
+def parse_wide_pose(content, *, final_block=False):
+    return parse_pose(content, final_block=final_block, translation_limit=60, rotation_limit=3.2)

@@ -9,8 +9,6 @@ from libero.libero.envs import OffScreenRenderEnv
 from libero.libero.envs.env_wrapper import ControlEnv
 
 from worldline.adapters.rua.libero import (
-    POSE_MAX_STEPS,
-    STABLE_POSE_TARGET_STEPS,
     TRANSLATION,
     execute_pose,
     parse_pose,
@@ -19,13 +17,9 @@ from worldline.adapters.rua.libero import (
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--stable-pose", action="store_true", help="Use stable native pose execution (default)")
-    mode.add_argument("--legacy-pose", action="store_true", help="Use the original native pose controller")
     parser.add_argument("--case", nargs=2, type=int, default=(2, 9), metavar=("TASK", "INIT"))
     parser.add_argument("--headless", action="store_true", help="Disable camera rendering for the reference policy")
     args = parser.parse_args()
-    stable = not args.legacy_pose
     task, initial = args.case
     if min(task, initial) < 0:
         parser.error("--case indices must be nonnegative")
@@ -41,9 +35,8 @@ def main():
         env.seed(7)
         env.reset()
         obs = env.set_init_state(suite.get_task_init_states(task)[initial])
-        warmup_steps, warmup_grip = (10, -1) if stable else (5, 0)
-        for _ in range(warmup_steps):
-            obs, *_ = env.step([0] * 6 + [warmup_grip])
+        for _ in range(10):
+            obs, *_ = env.step([0] * 6 + [-1])
         if env.check_success():
             raise RuntimeError("reference initial state already satisfies the task")
         bodies = env.env.obj_body_id
@@ -67,8 +60,6 @@ def main():
                 obs,
                 parse_pose(json.dumps(action)),
                 remaining,
-                stable=stable,
-                target_steps=STABLE_POSE_TARGET_STEPS if stable else POSE_MAX_STEPS,
             )
             remaining -= feedback["control_steps"]
             print(json.dumps({"action": action, "feedback": feedback}), flush=True)

@@ -145,17 +145,11 @@ GitHub Actions 配置保存在 [CI 模板](ci/worldline.yml)，安装 MuJoCo 后
 
 ```bash
 PYTHONPATH=. python examples/integrations/libero/evaluate.py \
-  --endpoint http://127.0.0.1:8000 --output runs/libero-feedback \
-  --mode feedback --case libero_spatial 2 9 --turns 40
+  --endpoint http://127.0.0.1:8000 --output runs/libero-pose \
+  --case libero_spatial 2 9 --turns 40
 ```
 
-在相同任务、初态和推理配置下，用独立输出目录分别运行 `baseline`、`format`、
-`feedback`。三组共享归一化七维 OSC 动作和四步执行预算。`format` 额外接受
-JSON 代码块。`feedback` 还提供相机画面中的近似世界轴方向、动作尺度和上一条
-动作的实测位移。模拟器独立给出结果。计划、逐轮轨迹和报告写到指定目录。
-这些定点对照用于小样本验证，不能据此估计完整套件成功率。
-
-`--mode pose` 接受命名 JSON 字段 `dx_cm`、`dy_cm`、`dz_cm`、
+入口使用 Worldline 原生位姿执行器，接受命名 JSON 字段 `dx_cm`、`dy_cm`、`dz_cm`、
 `rx_rad`、`ry_rad`、`rz_rad` 和 `gripper`。平移沿世界坐标轴，
 旋转是世界坐标系下的轴角增量，夹爪接受 `hold`、`open` 或 `close`。
 位姿模式默认要求模型服务支持 Chat Completions 的 JSON 对象输出约束。
@@ -163,7 +157,6 @@ JSON 代码块。`feedback` 还提供相机画面中的近似世界轴方向、�
 原生默认每个目标最多执行 50 个控制步，并受每局总控制步预算限制。反馈记录实测位移、
 目标误差、夹爪命令和关节位置，以及动作结束原因。每轮观测、动作回复和执行结果进入会话，
 图像以内容哈希归档。默认发送当前双图，使用 `--context-images 4` 额外保留上一轮双图。
-使用相同的 `--case` 和 `--turns` 对比 `feedback` 与 `pose` 可保持每局总控制步预算一致。
 
 
 位姿模式的 `--action-format json-object` 使用服务端 JSON 对象约束，
@@ -172,8 +165,8 @@ JSON 代码块。`feedback` 还提供相机画面中的近似世界轴方向、�
 开启思考默认选末尾代码块，关闭思考默认选 JSON 对象。截断消耗一个模型轮次。
 评测轨迹记录回复结束原因、请求消息数量及实际发送的图像引用。
 
-状态用厘米报告末端位置和夹爪开度，用弧度报告轴角。反馈同时提供实际位姿、
-逐轴有符号的平移与旋转残差，以及实测夹爪开度变化。开度变化本身无法确认抓取。
+状态用厘米报告末端位置和夹爪开度，用弧度报告轴角。简化回执给模型提供实际位姿、
+剩余误差的大小和实测夹爪开度变化。逐轴残差保存在日志中。
 做思考配对实验时可固定 `--action-format final-block --output-tokens 1024`，
 只在实验组添加 `--reasoning`。`--turns` 控制模型决策次数，
 `--control-steps` 可独立指定每局物理控制步数，缺省仍为轮数的四倍。
@@ -207,26 +200,14 @@ PYTHONPATH=. python examples/integrations/libero/reference_pick.py
 或 `--format sft` 导出。导出器会排除评测轨迹。新采集的回合如果含有解析失败或截断的动作，
 即使最终完成任务，也会从 SFT 导出排除，完整轨迹仍可用于诊断。此入口负责采集，权重更新由独立训练器完成。
 
-### TurboRUA 兼容复评
-
-用 `evaluate.py --mode pose --turborua-controller /path/to/controller.py` 启用兼容执行。
-控制器文件取自 TurboRUA 修订 `742b00148a5af9113363fac0a7cffbd7c36c4d7a`
-的 `turborua/envs/libero/controller.py`，加载时校验 SHA-256。
-模式接受七字段位姿动作，平移上限为每轴 60 cm，旋转上限为每轴 3.2 rad。
-机械臂经 10 步张爪初始化，随后使用 TurboRUA 控制器执行。
-LIBERO Spatial 的上游每局预算为 220 步，通过 `--control-steps 220` 指定。
-复评可用 `--model` 选择服务中的基础模型或 adapter，用 `--pose-prompt` 加载训练时的系统提示词。
-配对时为两个模型传入同一份 `--split-manifest` 和相同的预算。
-
 ### 原生位姿执行预算对照
 
-原生位姿入口支持 `--target-steps`，省略时稳定模式使用 50 步，
-`--legacy-pose` 使用旧版 24 步。用同一组初态和
+原生位姿入口默认每目标最多执行 50 步，可通过 `--target-steps` 调整。用同一组初态和
 `--control-steps 220` 对照单目标预算时，分别指定 `--target-steps 24`、
 `--target-steps 50` 或 `--target-steps 100`。实际单目标上限为该值和
 整局剩余步数中的较小值，到位或停滞仍可提前结束。运行计划会记录实际配置。
 
-原生稳定跟踪是默认位姿模式，也可显式指定 `--stable-pose`。采集和评测使用相同参数。
+采集和评测使用同一个原生位姿执行器。
 该配置开局主动张爪，根据末端速度调整 OSC 增量，并检查夹爪内部命令和指间距
 是否稳定。它默认每目标 50 步，可用 `--target-steps` 覆盖。逐轮反馈记录固定目标、
 实际位姿、剩余误差和夹爪命令是否执行到位。该状态不等同于抓取成功。
@@ -238,14 +219,12 @@ LIBERO Spatial 的上游每局预算为 220 步，通过 `--control-steps 220` �
 `PYTHONPATH=. python examples/integrations/libero/replay_control.py <episode-dir>`。
 工具检查仿真版本、任务及初态哈希和控制步预算，重放底层指令，并报告首次位姿、
 接触或任务判定分歧。接触对只写入诊断轨迹，不会发送给策略。它验证的是记录的执行过程，不会调用模型。
-参考抓放可以用 `examples/integrations/libero/reference_pick.py --stable-pose` 检查。
+参考抓放可以用 `examples/integrations/libero/reference_pick.py` 检查。
 
 原生稳定模式默认使用简化回执和受阻停稳。控制器分别跟踪平移和旋转误差。
 连续 6 个控制步无有效进展，或连续 2 个低速步无有效进展时，控制器将跟踪目标
 固定在当时的实测位姿，停稳后返回。制动计入单目标和整局预算，回执残差仍以
 原请求目标为准。模型收到简化回执，逐轮日志保留完整反馈。
-
-`--osc-full-inertia` 在开局稳定后启用 robosuite OSC 的完整任务空间惯量计算。
 
 对以底座原点为位置基准、使用宽幅动作的 TurboRUA 数据训练版本，可通过
 `--wide-base-origin --pose-prompt <checkpoint-prompt>` 使用对应的模型接口。
@@ -266,8 +245,7 @@ LIBERO Spatial 的上游每局预算为 220 步，通过 `--control-steps 220` �
 跨任务的基础动作验收可运行
 `PYTHONPATH=. python examples/integrations/libero/reference_motion.py`。
 它在官方 Spatial 初态上检查平移、旋转、开合夹爪、下探受阻与后撤，
-使用 CPU 仿真并逐场景输出判定和控制步。传 `--legacy-pose` 可在相同的开局
-张爪条件下比较旧控制器。
+使用 CPU 仿真并逐场景输出判定和控制步。
 
 `reference_pick.py --case TASK INIT --headless` 可跨初态生成本地参考动作。
 `reference_batch.py --output <fixture-dir> --case TASK INIT` 可重复传入 `--case`，
