@@ -68,6 +68,7 @@ class BatchReliabilityTest(unittest.TestCase):
             report = build_report([root])
             self.assertEqual(report["summary"]["trials"], 1)
             self.assertEqual(report["superseded_attempts"], 1)
+            self.assertEqual(report["all_attempt_outcomes"], {"success": 1, "failure": 0, "infra_error": 1})
             self.assertEqual(report["all_attempt_usage_totals"]["model_requests"], 4)
 
     def test_failures_and_permanent_errors_do_not_get_free_attempts(self):

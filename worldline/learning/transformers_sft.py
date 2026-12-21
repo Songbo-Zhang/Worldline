@@ -91,7 +91,7 @@ def run(config: dict) -> None:
     trainer = Trainer(
         model=model, args=arguments, train_dataset=train_data, eval_dataset=eval_data, data_collator=collate
     )
-    trainer.train()
+    trainer.train(resume_from_checkpoint=config.get("resume_from_checkpoint"))
     trainer.save_model(config["output_dir"])
     tokenizer.save_pretrained(config["output_dir"])
 

@@ -33,6 +33,7 @@ def _sources(path):
     if data.get("schema_version") != "worldline.sources/0.1" or not isinstance(data.get("sources"), list):
         raise ValueError("source inventory requires worldline.sources/0.1")
     sources, identities, groups, scenes, evidence = {}, set(), {}, {}, {}
+    checked_evidence = set()
     for entry in data["sources"]:
         source = SourceRecord(**entry)
         if source.id in sources or source.identity in identities:
@@ -49,8 +50,11 @@ def _sources(path):
             if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ValueError("source evidence requires a SHA256")
             evidence_path = (path.parent / item["path"]).resolve()
-            if file_sha256(evidence_path) != digest:
-                raise ValueError(f"source evidence changed: {source.id}/{label}")
+            evidence_identity = (str(evidence_path), digest)
+            if evidence_identity not in checked_evidence:
+                if file_sha256(evidence_path) != digest:
+                    raise ValueError(f"source evidence changed: {source.id}/{label}")
+                checked_evidence.add(evidence_identity)
             evidence[f"{source.id}/{label}"] = {"path": str(evidence_path), "sha256": digest}
     return sources, evidence
 
@@ -204,6 +208,7 @@ def load_recipe(config_path) -> Recipe:
                 "cpu_budget",
                 "gpu_devices",
                 "max_infra_retries",
+                "splits",
             ),
             "collector",
         )
@@ -211,6 +216,15 @@ def load_recipe(config_path) -> Recipe:
         if collector_name in collector_names:
             raise ValueError("duplicate collector ID")
         collector_names.add(collector_name)
+        splits = collector.get("splits", ["train", "validation", "test"])
+        if (
+            not isinstance(splits, list)
+            or not splits
+            or any(value not in {"train", "validation", "test"} for value in splits)
+            or len(set(splits)) != len(splits)
+            or not any(request.split in splits for _, _, request in requests)
+        ):
+            raise ValueError("collector splits must select at least one generated task")
         agent = collector.get("agent", "model")
         if agent not in {"model", "reference", "noop"}:
             raise ValueError("collector agent must be model, reference or noop")

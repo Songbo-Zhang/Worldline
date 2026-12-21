@@ -256,6 +256,11 @@ def _indexed_episodes(inputs, stats, seen, media_store, allow_unspecified_split)
                         "environment_version",
                         "harness_version",
                         "worldline_version",
+                        "model_protocol",
+                        "model_adapter",
+                        "model_adapter_version",
+                        "action_contract",
+                        "agent_runtime_config",
                     )
                     if key in metadata
                 },

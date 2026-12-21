@@ -34,10 +34,17 @@ def _codex(**kwargs):
     return CodexAgent(**kwargs)
 
 
+def _rua_model(**kwargs):
+    from worldline.harnesses.rua_model import create_agent
+
+    return create_agent(**kwargs)
+
+
 def harness_plugins():
     plugins = {
         p.name: p
         for p in (
+            HarnessPlugin("rua-model", "worldline.rua.model-adapter/1", "native", ("chat",), _rua_model),
             HarnessPlugin("tools", "native-tools/0.3", "native", ("chat",), _tools),
             HarnessPlugin("json", "native-json/0.1", "native", ("chat",), _json),
             HarnessPlugin("codex", "native-codex-mcp/0.1", "native", ("chat", "responses"), _codex),

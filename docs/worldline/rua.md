@@ -4,6 +4,8 @@
 
 本版提供真实 MuJoCo 原生环境、现有 RUA socket 会话适配、RUA/EFE Harbor 任务目录索引、模型工具 Agent、评测/蒸馏数据闭环和独立 SFT 训练入口。MuJoCo 两连杆 reach 是小型集成 fixture，用来验证平台；它不是 LIBERO 或其他正式 benchmark 的替代。
 
+RUA 模型入口使用 canonical observation/action contract。rua-model Harness 负责预算、采样、assistant 输出和可信环境交接，model adapter 负责把 canonical observation 转为具体 VLM 消息并把模型回复转换回 canonical action。内置 base-pose-json 和 qwen3-thinking 适配器共用 worldline.rua.pose-action/1。新的开源 VLM 通过 worldline.rua_agent_adapters entry point 接入，不需要修改 simulator 或 trainer。
+
 ## 安装
 
 ```bash
@@ -268,3 +270,52 @@ PYTHONPATH=. python examples/integrations/libero/reference_pick.py
 独立的批量导出验收覆盖 3 个任务、12 个初态，12 局均可逐步重放，11 局成功
 并导出 11 条 SFT 记录。成功但包含非法动作的额外回合可重放，SFT 导出将其排除。
 这些检查使用本地参考策略，验证执行器与采集链路。
+
+### LIBERO 模型 adapter
+
+`worldline.rua.pose-action/1` 定义环境与模型 adapter 之间的 canonical action。`base-pose-json`
+把 Worldline observation 映射为含图片的消息，并读取 world-frame translation、axis-angle
+rotation 和 gripper action。`qwen3-thinking` 单独兼容训练自 named-arm pose 格式的 Qwen
+checkpoint，转换其基座坐标系 RPY 增量和 gripper-width 增量。这个兼容 adapter 不定义 LIBERO
+环境协议。`worldline rua-model-adapters` 列出已安装的 adapter，第三方模型可以通过
+`worldline.rua_agent_adapters` entry point 注册映射。
+
+SmolVLM2-2.2B-Instruct 已通过 `base-pose-json` 在 LIBERO Spatial 初态上完成三轮双相机推理、
+动作解析和 Worldline 控制器交接。模型三轮都输出 no-op，trusted verifier 判定任务失败。
+该结果验证接入路径，不验证任务能力或 SFT 兼容性。processor、chat template、图像编码和
+模型输出约定仍需按模型适配并用真实推理验证。
+
+native LIBERO 环境通过独立 simulator Python 调用官方 LIBERO `OffScreenRenderEnv`，
+持有完整 scene 生命周期，并直接使用 Worldline 的 `execute_pose` 控制器。环境 adapter
+不导入 TurboRUA。数据工厂清单记录 LIBERO、MuJoCo、robosuite、renderer 及
+Worldline 控制器代码摘要。
+历史 GRPO 轨迹可以按原记录学习和审计。旧计划使用独立输出目录留存，缺少协议版本的
+历史评测需要新采样才能进入版本化的配对报告。
+
+| 项目 | `worldline.rua.pose-action/1` |
+| --- | --- |
+| 观测 | Panda world-frame pose（厘米与弧度）、实测 gripper width、上一步执行反馈、agentview 和 wrist RGB 图像。模型 adapter 决定具体 VLM 消息格式。 |
+| canonical action | `{"translation_world_cm":[0,0,0],"rotation_world_axis_angle_rad":[0,0,0],"gripper":"hold"}`。平移和 axis-angle 分量以世界坐标系表示，gripper 为 hold、open 或 close。 |
+| 模型输出 | 由所选 adapter 定义和解析。Qwen compatibility adapter 接收 named-arm RPY/width action，并转换为 canonical action。 |
+| 控制反馈 | 后续观测包含实际 pose、控制步数、目标误差、gripper 状态及 reached/stopped/timeout/budget/done 等状态。Spatial 每局最多 220 个原生控制步。 |
+| 终止 | 无合法动作或 `finish_reason=length` 时终止当前尝试，未执行该动作。轮次、token、控制步预算耗尽或环境终止时对最终状态判分。可信 `check_success` 给出 1 或 0。模拟器丢失或模型服务故障产生不可评分记录。 |
+| 采样 | 采样参数由 adapter 按模型接口配置。支持 log probabilities 的 adapter 可向训练路径提供逐轮 token IDs、logprobs 和 response mask。 |
+| 预算 | 每轮输出上限、整局生成上限、turn 上限和场景墙钟分别配置。单次输出限额以此前请求的 prompt+completion 长度估计可用上下文，再留 2048 token 余量。服务端执行真实上下文上限。 |
+
+原生轨迹的 `agent/trajectory.json` 保存模型可见消息、协议和有效 Harness 设置，
+`trace.jsonl` 保存请求、逐轮采样、动作与执行反馈，`task.json` 和可信
+`verifier/final.json` 绑定来源和判分。数据工厂清单、视觉 SFT 包和配对报告各保存
+运行配置及输入的摘要。原生 Harness 的模型 seed 默认采用任务声明，可通过
+`--sampling-seed` 在评测固定。模拟器始终用清单声明的初始化 seed。
+
+```bash
+worldline run --harness rua-model --model-adapter qwen3-thinking --model policy \
+  --base-url http://localhost:8000/v1 --vision --model-revision "$POLICY_SHA256" \
+  --tasks "$FACTORY/tasks/spatial-1-45/default/seed-64" \
+  --max-output-tokens 16384 --context-tokens 98304 --episode-tokens 65536 \
+  --model-request-timeout 1800 --batch-id libero-held-out
+```
+
+对照历史 100 局评测时使用 [配对复评入口](live-training.md#作业期限恢复与完整配对评测)，
+它同时冻结两边的上下文、生成和轮次预算。准备环境与工厂命令见
+[LIBERO 初态来源](data-factory.md#libero-初态来源)。

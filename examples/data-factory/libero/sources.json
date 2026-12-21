@@ -1,0 +1,80 @@
+{
+  "schema_version": "worldline.sources/0.1",
+  "sources": [
+    {
+      "id": "spatial-6-1",
+      "kind": "official-task",
+      "uri": "https://github.com/Lifelong-Robot-Learning/LIBERO",
+      "revision": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+      "split": "train",
+      "split_group": "libero-state-1f2318d9cbd670217d18ba98020fb95f9969550b5cb30709224eb6f2d08319cf",
+      "scene_id": "libero-state-1f2318d9cbd670217d18ba98020fb95f9969550b5cb30709224eb6f2d08319cf",
+      "episode_id": "libero_spatial/6/1",
+      "evidence": {
+        "inventory": {
+          "path": "inventory.json",
+          "sha256": "88f820b835a33fdb0fe09c0bba7d666cdffd34be74274108969bd166cc3e2f54"
+        }
+      },
+      "metadata": {
+        "case": [
+          "libero_spatial",
+          6,
+          1
+        ],
+        "initial_state_sha256": "1f2318d9cbd670217d18ba98020fb95f9969550b5cb30709224eb6f2d08319cf",
+        "bddl_sha256": "566c65596f3472e752e6522817bff51bbf3ce5159d7bec1d3554e5ead46b1e55"
+      }
+    },
+    {
+      "id": "spatial-4-1",
+      "kind": "official-task",
+      "uri": "https://github.com/Lifelong-Robot-Learning/LIBERO",
+      "revision": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+      "split": "train",
+      "split_group": "libero-state-d1f552d41794709fdcdccf886e4be6384f15a50c1d0e6227a99e08d86e19e23e",
+      "scene_id": "libero-state-d1f552d41794709fdcdccf886e4be6384f15a50c1d0e6227a99e08d86e19e23e",
+      "episode_id": "libero_spatial/4/1",
+      "evidence": {
+        "inventory": {
+          "path": "inventory.json",
+          "sha256": "88f820b835a33fdb0fe09c0bba7d666cdffd34be74274108969bd166cc3e2f54"
+        }
+      },
+      "metadata": {
+        "case": [
+          "libero_spatial",
+          4,
+          1
+        ],
+        "initial_state_sha256": "d1f552d41794709fdcdccf886e4be6384f15a50c1d0e6227a99e08d86e19e23e",
+        "bddl_sha256": "4371189e11d9fd29bb548ab9a8adcd741bb0ce41bb66c612672d0e8cb29a52a9"
+      }
+    },
+    {
+      "id": "spatial-1-45",
+      "kind": "official-task",
+      "uri": "https://github.com/Lifelong-Robot-Learning/LIBERO",
+      "revision": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+      "split": "test",
+      "split_group": "libero-state-f79d4d21159c657a528a4fb0c9c10bb1d473e2595f8d5ac0780507a157185eee",
+      "scene_id": "libero-state-f79d4d21159c657a528a4fb0c9c10bb1d473e2595f8d5ac0780507a157185eee",
+      "episode_id": "libero_spatial/1/45",
+      "evidence": {
+        "inventory": {
+          "path": "inventory.json",
+          "sha256": "88f820b835a33fdb0fe09c0bba7d666cdffd34be74274108969bd166cc3e2f54"
+        }
+      },
+      "metadata": {
+        "case": [
+          "libero_spatial",
+          1,
+          45
+        ],
+        "initial_state_sha256": "f79d4d21159c657a528a4fb0c9c10bb1d473e2595f8d5ac0780507a157185eee",
+        "bddl_sha256": "53a7516571412a2f46a27cbf8482d3b76dbad4221858c8f6b565d506c274e61d"
+      }
+    }
+  ]
+}

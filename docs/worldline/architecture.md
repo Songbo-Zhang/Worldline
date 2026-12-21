@@ -31,6 +31,7 @@ flowchart LR
 | `domains/rua/`、`domains/cua/` | 环境、动作语义和独立可信判分；开发参考策略单独实现 |
 | `runtime/` | 环境 worker、session、预算、批次、持久化恢复、资源与供应 |
 | `agents/`、`harnesses/` | 模型请求、上下文、交互循环和独立 Harness 插件 |
+| `adapters/rua/model.py` | canonical RUA observation/action 与可注册 VLM model adapter |
 | `models/`、`evaluation.py` | 模型身份、owned serving、协议预检与模型评测编排 |
 | `adapters/` | EFE/Harbor、RUA socket、BrowserGym、OSWorld、ATIF 等外部协议 |
 | `datasets.py`、`distill.py`、`data_index.py` | 轨迹准入、质量过滤、配对、分组划分、流式转换与去重 |
@@ -41,6 +42,11 @@ flowchart LR
 | `examples/data-factory/`、`examples/rua/`、`examples/cua/` | 可运行配方与原生集成任务 |
 | `tests/` | 平台、适配器、真实模拟器和数据边界回归 |
 | `third_party/embodied-first-exam/` | 可选 pinned EFE 上游，保留自己的布局、DIGEST 和协议 |
+
+LIBERO model adapters provide VLM-specific mappings to and from the Worldline canonical RUA action. The native LIBERO environment uses the Worldline pose controller and records LIBERO and physics dependency revisions.
+数据工厂从已审核的初态清单生成普通 native tasks。原生 Harness 和 GRPO sampler
+复用相同的消息协议及场景逻辑。工厂发布的成功轨迹可通过通用训练 handoff 导出为带图像的对话。
+LIBERO 的旧版 simulator Python 可独立于 Worldline 的 Python 运行。
 
 核心导入不加载模拟器、浏览器、Harbor、serving 或 trainer。数据生成器和来源契约可在核心安装中工作；环境、模型和训练 extras 在相应执行阶段才使用。EFE 不参与 Worldline 原生数据生成或任务契约，外部系统通过显式 adapter 连接。
 

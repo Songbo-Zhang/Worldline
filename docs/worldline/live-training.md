@@ -209,3 +209,15 @@ python -m examples.integrations.libero.grpo_eval "$RECIPE" "$RUN/step-000003" "$
 终止可能丢失最后一次写盘后的少量时间。旧版本留下的中断分片如果没有累计
 计时，需要重跑才能取得完整的吞吐数据。某些初态无法评分时，报告会明确标记，
 完整评测的配对有效数达到 100 才完成验收。
+
+### LIBERO 在线采样的 PPO 接入点
+
+外部 PPO sampler 可从工厂 catalog 选 train 初态，复用
+`LiberoScene` 和 `LiberoBasePoseProtocol`，或通过 Worldline 原生环境 worker
+持有同一物理场景。现有 GRPO 采样的 `prompt_ids`、`response_ids`、
+`old_logprobs`、`response_mask` 和可信终局结果可作为 PPO sampler 的数据形状。
+加入 value prediction 与 advantage 计算的入口是 episode 终局之后、交给外部 learner 之前。
+环境丢失的样本直接排除，真实失败以 reward 0 保留。当前
+`NativeTrainingSession.advance` 的默认对话是通用工具协议。接入该 checkpoint 时，
+让采样器用版本化 LIBERO 消息构造、解析和执行公开 action，归档原始 fenced 回复及反馈。
+完整 PPO 更新仍需要独立训练器验收。

@@ -271,6 +271,9 @@ def train(args, episodes, advantages, processor):
 
     report = {
         "optimizer_steps": 1,
+        "model_adapter": json.loads((args.rollouts[0] / "plan.json").read_text()).get(
+            "model_adapter", "qwen3-thinking"
+        ),
         "global_step": global_step,
         "optimizer_step_before": parent_step,
         "optimizer_step_after": global_step,

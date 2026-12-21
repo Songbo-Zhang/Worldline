@@ -65,3 +65,20 @@ worldline training-handoff datasets/my-experiment/splits/sft/train.jsonl \
 在线新动作评分接口见 [Live training](live-training.md)，有效 0 与不可评分结果必须区分。
 
 0.5 的实际 framework loader/collator 检查由包内 `adapters/check_package.py` 执行；指定安装版本和本地模型，检查真实 assistant supervision 与 multimodal inputs。权重更新和训练后复评分开，参见 [最终验收](acceptance.md)。大规模去重、split assignment、ID/group 校验使用磁盘索引；仍按明确单 episode/record 字节预算拒绝超大样本，不声称完全流式解码任意长度的一条 trajectory JSON。
+
+## 可恢复的外部视觉训练 job
+
+`worldline train` 只负责数据校验、训练命令、作业清单、checkpoint 文件清单和可选的 reload command。
+模型架构、processor、optimizer 和多 GPU 调度仍属于独立 trainer。配置可以指定 input_package、checkpoint_dir、reload_command 和 require_reload_check。
+
+训练失败后用同一配置和 `--resume runs/training-jobs/<job-id>` 恢复。Worldline 会校验配置及输入哈希。
+如果已有 checkpoint，恢复可以只重做 reload check。trainer 需要提供 resume_command 才会重新进入训练过程。
+完成的 job 记录 checkpoint 的每个文件哈希、attempt、reload report 和训练输入哈希。
+
+## LIBERO 视觉训练
+
+LIBERO collector 使用版本化 checkpoint 协议，输出包含双相机图像、完整 assistant reasoning 与 fenced action 的 Worldline trajectory。Worldline 的 SFT handoff 可以把合格的 train-only 成功轨迹转为 portable multimodal package。
+
+本地 Qwen3.5 smoke 验证了两轮图像和 response 顺序、真实 processor 与 sampler prompt token IDs 对齐、一次外部权重更新及 checkpoint reload。该单模型实验数据与报告留在忽略的 runs 目录，没有把专用更新脚本纳入平台代码。
+
+正式训练通过独立 trainer 消费 Worldline package。trainer 需要使用与采样 checkpoint 匹配的 processor 和 chat template，保存数据包与模型摘要、trainer 版本、有效训练配置及导出 revision。配对复评通过同一 LIBERO protocol 和 held-out manifest 执行。可恢复的多模型视觉训练交接和完整 Spatial held-out 评测尚未完成。

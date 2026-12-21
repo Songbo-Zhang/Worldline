@@ -72,6 +72,9 @@ def normalized_messages(row, media, *, source_root=None, max_media_bytes=64 * 10
         if role not in {"system", "user", "assistant", "tool"}:
             raise ValueError("unsupported message role")
         message["content"] = _content(message.get("content"), media, images, source_root, max_media_bytes, sizes)
+        reasoning = message.get("reasoning_content")
+        if role == "assistant" and isinstance(reasoning, str) and reasoning:
+            message["content"] = f"<think>{reasoning}</think>\n{message['content']}"
         calls = []
         for call in message.get("tool_calls") or []:
             if "function" in call:

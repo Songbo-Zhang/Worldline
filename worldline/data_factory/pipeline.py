@@ -118,6 +118,8 @@ def _claim(owner):
 
 
 def _collect(recipe, collector, tasks):
+    splits = collector.get("splits", ["train", "validation", "test"])
+    tasks = [path for path in tasks if load_native_task(path).task.split in splits]
     runs = recipe.output_dir / "executions" / collector["id"]
     batch_id = collector["id"]
     options = {
@@ -183,6 +185,9 @@ def _collect(recipe, collector, tasks):
         "status": "completed" if completed else "incomplete",
         "batch_statuses": batch["statuses"],
         "inputs": sorted(inputs),
+        "selected_tasks": len(tasks),
+        "excluded_tasks": len(recipe.requests) - len(tasks),
+        "attempts": sum(len(row.get("attempts", [])) for row in batch["runs"]),
         "files": files,
     }
 

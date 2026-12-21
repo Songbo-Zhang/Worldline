@@ -11,6 +11,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from worldline.adapters.rua.model import get_rua_agent_adapter
+
 if __package__:
     from .grpo_run import backend_env, file_hash, run_child, serving, write_json
 else:
@@ -28,6 +30,8 @@ def summarize(rows, wall_seconds):
         "mean_generated_tokens": sum(row.get("tokens", 0) for row in valid) / len(valid) if valid else None,
         "scored_generated_tokens": sum(row.get("tokens", 0) for row in valid),
         "terminations": dict(Counter(row["termination"] for row in rows)),
+        "invalid_actions": sum(row["termination"] == "invalid_action" for row in rows),
+        "truncated_actions": sum(row["termination"] == "truncated" for row in rows),
         "wall_seconds": wall_seconds,
         "scored_episodes_per_hour": len(valid) * 3600 / wall_seconds if wall_seconds else None,
         "scored_generated_tokens_per_second": sum(row.get("tokens", 0) for row in valid) / wall_seconds
@@ -55,9 +59,8 @@ def record_timing(path, *, prior_results=False):
     try:
         progress(0.0)
         yield progress
-    except BaseException:
+    finally:
         progress(max(elapsed, time.monotonic() - started))
-        raise
 
 
 def reuse_summary(rows, *, retry_unscorable):
@@ -80,12 +83,23 @@ def pair(rows, expected):
 def run(cfg, root, gpus, base, updated, cancelled, *, retry_unscorable=False, selected=None):
     paths = [base.resolve(), updated.resolve()]
     shas = [file_hash(p / "model.safetensors") for p in paths]
-    parent = json.loads((paths[1] / "grpo_update.json").read_text())
+    reports = [path for name in ("grpo_update.json", "visual_sft.json") if (path := paths[1] / name).is_file()]
+    if len(reports) != 1:
+        raise ValueError("expected exactly one GRPO or visual SFT checkpoint report")
+    report_path = reports[0]
+    parent = json.loads(report_path.read_text())
+    adapter = get_rua_agent_adapter(cfg.get("model_adapter", "qwen3-thinking"))
+    if parent.get("model_adapter", adapter.name) != adapter.name:
+        raise ValueError("checkpoint report uses a different RUA model adapter")
     if shas != [cfg["base_sha256"], parent["export_sha256"]] or parent["base_sha256"] != shas[0]:
         raise ValueError("evaluation checkpoint lineage mismatch")
+    if report_path.name == "visual_sft.json":
+        for checkpoint, assets in zip(paths, (parent["assets"], parent["exported_assets"]), strict=True):
+            if any(file_hash(checkpoint / name) != digest for name, digest in assets.items()):
+                raise ValueError("paired evaluation model or processor configuration changed")
     manifest = cfg["split_manifest"]
     fixed = {tuple(case) for case in manifest["evaluation"]}
-    if len(fixed) != 100 or len(manifest["evaluation"]) != 100:
+    if len(fixed) != 100 or len(manifest["evaluation"]) != 100 or any(case[0] != "libero_spatial" for case in fixed):
         raise ValueError("the formal Spatial comparison requires the fixed 100 held-out cases")
     cases = sorted([list(case) for case in fixed] if selected is None else selected)
     if (
@@ -101,11 +115,15 @@ def run(cfg, root, gpus, base, updated, cancelled, *, retry_unscorable=False, se
         "split": manifest,
         "parts": parts,
         "policy_sha256": shas,
-        "global_step": parent["global_step"],
+        "global_step": parent.get("global_step", parent["optimizer_steps"]),
+        "update_report_sha256": file_hash(report_path),
+        "model_adapter": adapter.name,
+        "model_adapter_version": adapter.version,
+        "control_steps": 220,
         "workers_per_replica": cfg["workers"],
         "seed": 64,
-        "temperature": 1.0,
-        "top_p": 0.95,
+        "temperature": adapter.request_options(seed=64, budget=1, training=False)["temperature"],
+        "top_p": adapter.request_options(seed=64, budget=1, training=False)["top_p"],
         "turns": cfg["turns"],
         "turn_tokens": cfg["turn_tokens"],
         "episode_tokens": cfg["episode_tokens"],
@@ -118,6 +136,7 @@ def run(cfg, root, gpus, base, updated, cancelled, *, retry_unscorable=False, se
     write_json(split_path, manifest)
     lock = threading.Lock()
     live = {}
+    evidence = {}
 
     def status(key, state):
         with lock:
@@ -155,6 +174,8 @@ def run(cfg, root, gpus, base, updated, cancelled, *, retry_unscorable=False, se
                     command = [
                         cfg["sim_python"],
                         str(Path(__file__).with_name("grpo_rollout.py")),
+                        "--model-adapter",
+                        adapter.name,
                         "--endpoint",
                         endpoint,
                         "--model",
@@ -199,8 +220,47 @@ def run(cfg, root, gpus, base, updated, cancelled, *, retry_unscorable=False, se
             recorded = json.loads(timing.read_text())
             durations[name] = recorded["wall_seconds"] if recorded.get("complete", True) else None
             rows = json.loads((out / "summary.json").read_text())
-            if any(row["policy_sha256"] != shas[index] or row["split"] != "evaluation" for row in rows):
-                raise ValueError(f"incorrect policy or split for {key}")
+            shard_plan = json.loads((out / "plan.json").read_text())
+            expected_plan = {
+                "model_adapter": adapter.name,
+                "split": "evaluation",
+                "split_manifest": manifest,
+                "policy_sha256": shas[index],
+                "seed": frozen["seed"],
+                "cases": parts[rank],
+                **{key: frozen[key] for key in ("turns", "turn_tokens", "episode_tokens", "context")},
+            }
+            if any(shard_plan.get(field) != value for field, value in expected_plan.items()):
+                raise ValueError(f"rollout plan changed or uses a different model adapter for {key}")
+            if {tuple(row["case"]) for row in rows} != set(map(tuple, parts[rank])) or any(
+                row["policy_sha256"] != shas[index]
+                or row["split"] != "evaluation"
+                or row["model_adapter"] != adapter.name
+                or row["seed"] != frozen["seed"]
+                for row in rows
+            ):
+                raise ValueError(f"incorrect policy, model adapter, case or seed for {key}")
+            initial_hashes = {tuple(case): digest for case, digest in shard_plan["init_hashes"]}
+            results = {}
+            for row in rows:
+                suite, task, initial = case = tuple(row["case"])
+                path = out / suite / f"task-{task:03d}-init-{initial:03d}" / "sample-0" / "result.json"
+                if row["init_sha256"] != initial_hashes[case] or json.loads(path.read_text()) != row:
+                    raise ValueError(f"rollout evidence differs from shard summary: {path}")
+                results[str(path.relative_to(root))] = file_hash(path)
+            serving_proof = directory / "serving.loaded.json"
+            if serving_proof.is_file():
+                loaded = json.loads(serving_proof.read_text())
+                if not loaded["ready"] or Path(loaded["checkpoint"]).resolve() != paths[index]:
+                    raise ValueError(f"checkpoint reload evidence differs for {key}")
+            with lock:
+                evidence[key] = {
+                    "plan_sha256": file_hash(out / "plan.json"),
+                    "results_sha256": file_hash(out / "summary.json"),
+                    "timing_sha256": file_hash(timing),
+                    "reload_sha256": file_hash(serving_proof) if serving_proof.is_file() else None,
+                    "episode_results": results,
+                }
             all_rows[name] = rows
             status(key, "completed")
         return all_rows, durations
@@ -221,6 +281,7 @@ def run(cfg, root, gpus, base, updated, cancelled, *, retry_unscorable=False, se
         metrics[name] = summarize(data, sum(times) if None not in times else None)
     report = {
         "plan": frozen,
+        "evidence": evidence,
         "throughput_basis": "scored episodes and generated tokens divided by summed replica rollout wall time",
         "metrics": metrics,
         "paired_scored": sum(item["epoch1"]["valid"] and item["updated"]["valid"] for item in pairs),

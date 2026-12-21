@@ -1,0 +1,66 @@
+schema_version = "worldline.data_factory/0.1"
+id = "libero-spatial-sft-smoke"
+domain = "rua"
+sources = "sources.json"
+output_dir = "../../../datasets/libero-spatial-sft-smoke"
+
+[[task]]
+id = "spatial-6-1"
+source = "spatial-6-1"
+generator = "rua.libero"
+seeds = [10065]
+[task.parameters]
+inventory = "inventory.json"
+[task.initialization]
+mode = "physical-snapshot"
+description = "LIBERO indexed state, simulator seed 7 and ten open-gripper settle steps. Retry starts a fresh scene from the same state. No mid-episode restore or replay."
+[task.evaluation]
+timeout_sec = 14400
+max_turns = 80
+
+[[task]]
+id = "spatial-4-1"
+source = "spatial-4-1"
+generator = "rua.libero"
+seeds = [10066]
+[task.parameters]
+inventory = "inventory.json"
+[task.initialization]
+mode = "physical-snapshot"
+description = "LIBERO indexed state, simulator seed 7 and ten open-gripper settle steps. Retry starts a fresh scene from the same state. No mid-episode restore or replay."
+[task.evaluation]
+timeout_sec = 14400
+max_turns = 80
+
+[[task]]
+id = "spatial-1-45"
+source = "spatial-1-45"
+generator = "rua.libero"
+seeds = [64]
+[task.parameters]
+inventory = "inventory.json"
+[task.initialization]
+mode = "physical-snapshot"
+description = "LIBERO indexed state, simulator seed 7 and ten open-gripper settle steps. Retry starts a fresh scene from the same state. No mid-episode restore or replay."
+[task.evaluation]
+timeout_sec = 14400
+max_turns = 80
+
+[[collector]]
+id = "teacher"
+harness = "rua-model"
+splits = ["train"]
+max_workers = 2
+max_infra_retries = 1
+[collector.model]
+reference = "policy"
+base_url = "http://localhost:8000/v1"
+vision = true
+revision = "REPLACE_WITH_TEACHER_WEIGHT_SHA256"
+[collector.options]
+model_adapter = "qwen3-thinking"
+exact_sampling = true
+context_tokens = 98304
+episode_tokens = 65536
+max_output_tokens = 16384
+request_timeout_sec = 1800

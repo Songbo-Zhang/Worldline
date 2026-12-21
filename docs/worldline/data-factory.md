@@ -83,7 +83,7 @@ datasets/rua-factory-v1/
 
 `native-template` 不改变模拟器、控制协议或 verifier。准备者应审核模板的所有资产，将官方 demo 初态和 query 与真实环境插件绑定，不能把原演示动作或解题答案混入模板。参数覆盖不自动证明 query 与 grader 一致，新增目标要做可完成正例和相关反例验收。
 
-目前没有将 LIBERO、RoboCasa 等所有官方来源自动转为原生任务的内置转换器。已有 Harbor 包继续通过外部 catalog/adapter 使用，新原生来源注册生成器，无需改核心或上游 submodule：
+LIBERO Spatial 的来源与原生任务生成见下文。其他官方来源需各自提供适配。已有 Harbor 包继续通过外部 catalog/adapter 使用，新原生来源注册生成器，无需改核心或上游 submodule：
 
 ```toml
 [project.entry-points."worldline.task_generators"]
@@ -176,3 +176,56 @@ worldline run --model MODEL --base-url URL --harness json \
 Worldline 的数据工厂使用独立契约和实现，通过显式插件接入任务来源和执行环境。来源数据与运行产物由部署者单独提供。EFE 保持独立可选适配，固定版本保持不变。
 
 回归测试覆盖轻量安装、真实 MuJoCo、源/场景泄漏检查、模板资产固定、质量规则、多教师模型服务的 SFT/偏好/RL 生产、held-out 排除和中断/完成恢复。测试模型服务验证协议与用量，不代表真实模型能力。正式 benchmark、复杂 demo 恢复、GPU 模拟器和真实模型/训练作业仍需对应插件、来源证据和资源验收。
+
+## LIBERO 初态来源
+
+[LIBERO 示例配方](../../examples/data-factory/libero/recipe.toml)从 Spatial
+初态生成标准 `rua.libero` native tasks。示例的 [来源](../../examples/data-factory/libero/sources.json)
+绑定 [审核清单](../../examples/data-factory/libero/inventory.json)。清单覆盖 Spatial、Object、Goal、LIBERO-10 和 LIBERO-90 的任务与初态，并显式分配 train、validation 和 evaluation。示例生成其中两个 train 和一个 test；教师 collector 的
+`splits = ["train"]` 在领取前排除 test。可为其余初态补充对应 source 和 task 声明，
+或把有独立来源的验证初态登记为 validation。模型 seed 写在任务配方，模拟器 seed
+来自清单。不同模型 seed 可以复用同一初态，split group 继续绑定该初态的内容哈希。
+
+建包时验证 suite、task/init 索引、初态身份、内容哈希重叠、来源的 split/group 和
+任务定义摘要。worker 启动时核对 LIBERO checkout revision、MuJoCo/robosuite 版本、
+EGL 配置、Worldline pose controller 和 scene adapter 摘要、BDDL 与官方初态资产摘要，
+以及选定状态的内容哈希。
+新 attempt 从该物理初态和固定开爪稳定步骤重建。回合中保留同一个场景。
+生成器、规划、构建和状态读取可用核心 Python 环境执行。
+
+```bash
+# 在独立模拟器环境对固定的划分重做只读资产清点。
+"$WORLDLINE_LIBERO_PYTHON" -m examples.integrations.libero.source_inventory \
+  examples/data-factory/libero/split.json "$WORK/reviewed-inventory.json"
+
+# 生成覆盖全部已声明 LIBERO 初态的 recipe 和 source manifest。
+"$WORLDLINE_LIBERO_PYTHON" -m examples.integrations.libero.source_inventory \
+  examples/data-factory/libero/split.json "$WORK/libero-all-suite/inventory.json" \
+  --write-full-recipe "$WORK/libero-all-suite/recipe.toml"
+
+worldline factory run examples/data-factory/libero/recipe.toml --dry-run
+worldline factory build examples/data-factory/libero/recipe.toml
+```
+
+实际采集前，设置 `WORLDLINE_LIBERO_PYTHON` 指向包含 LIBERO 和 MuJoCo/robosuite
+依赖的独立解释器，配置 `LIBERO_CONFIG_PATH`、`PYTHONPATH` 和 EGL 变量。这些为 worker
+部署设置。绘制模型能看到的两张图使用示例清单固定的软件 EGL。
+[GRPO 示例](../../examples/integrations/libero/grpo.example.json)列出了渲染和模型服务参数。
+GRPO 示例使用独立 vLLM 进程加载 Qwen 教师，并配置相应的 reasoning parser、thinking 和 generation defaults。
+在复制的配方中填入教师 endpoint 和 `model.safetensors` 的 SHA-256。
+保持清单及 recipe 的相对路径，或者填写绝对路径。生成后的 catalog 可相对任务根移动。
+
+```bash
+worldline factory run "$RECIPE"
+worldline factory status "$FACTORY"
+worldline batch-stop teacher --runs-dir "$FACTORY/executions/teacher"
+worldline factory run "$RECIPE" --resume
+```
+
+`counts` 记录生成的初态实例，collector 状态列出领取范围、排除数和 attempts。
+报告分别汇总成功、可信失败、基础设施故障及已替代 attempts 的消耗。
+`coverage.json` 可按来源核查，`samples` 给出最终训练准入数。
+工厂复用同一份批次状态，已评分的 0 和 1 均跳过重采。
+可重试基础设施故障保留原 attempt，失败及替代记录退出 SFT 准入。
+合格轨迹可通过通用 handoff 导出。Qwen3.5 视觉训练已完成一次本地 smoke。另一个 SmolVLM2
+检查验证了模型 adapter、双图输入和原生控制器的多轮交接，没有验证该模型的 SFT 更新。

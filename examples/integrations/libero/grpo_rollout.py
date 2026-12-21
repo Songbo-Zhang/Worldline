@@ -1,38 +1,21 @@
-"""Collect checkpoint-protocol LIBERO rollouts with exact vLLM sampling records."""
+"""Collect canonical-action LIBERO rollouts with exact vLLM sampling records."""
 
 import argparse
 import base64
-import hashlib
 import json
-import math
 import multiprocessing
-import os
 import signal
 import time
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from functools import lru_cache
 from pathlib import Path
 
+from worldline.adapters.rua.model import RUAObservation, get_rua_agent_adapter
+from worldline.adapters.rua.libero_session import LiberoScene, case_hash
+from worldline.errors import InvalidAction
 from worldline.run import write_json
 
-
-def sampled_tokens(reply):
-    choice = reply["choices"][0]
-    prompt_ids = reply["prompt_token_ids"]
-    response_ids = choice["token_ids"]
-    entries = choice["logprobs"]["content"]
-    if (
-        not prompt_ids
-        or not response_ids
-        or len(entries) != len(response_ids)
-        or any(entry["token"] != f"token_id:{token}" for entry, token in zip(entries, response_ids))
-    ):
-        raise ValueError("sampled token IDs and logprobs are not aligned")
-    logprobs = [entry["logprob"] for entry in entries]
-    if not all(math.isfinite(value) and -9999 < value <= 0 for value in logprobs):
-        raise ValueError("invalid sampling logprob")
-    return prompt_ids, response_ids, logprobs
+sampled_tokens = get_rua_agent_adapter("qwen3-thinking").sampled_tokens
 
 
 def public_messages(messages, directory):
@@ -55,27 +38,12 @@ def public_messages(messages, directory):
         yield {**message, "content": content}
 
 
-def chat(endpoint, model, messages, directory, seed, budget, training):
+def chat(endpoint, model, messages, directory, seed, budget, adapter, training):
     payload = {
         "model": model,
         "messages": list(public_messages(messages, directory)),
-        "temperature": 1.0,
-        "top_p": 1.0 if training else 0.95,
-        "seed": seed,
-        "max_tokens": budget,
-        "chat_template_kwargs": {"enable_thinking": True},
+        **adapter.request_options(seed=seed, budget=budget, training=training),
     }
-    if training:
-        payload.update(
-            logprobs=True,
-            top_logprobs=0,
-            return_token_ids=True,
-            return_tokens_as_token_ids=True,
-            include_reasoning=True,
-            top_k=0,
-            min_p=0.0,
-            repetition_penalty=1.0,
-        )
     request = urllib.request.Request(
         endpoint.rstrip("/") + "/v1/chat/completions",
         json.dumps(payload).encode(),
@@ -84,27 +52,6 @@ def chat(endpoint, model, messages, directory, seed, budget, training):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=1800) as response:
         return json.load(response)
-
-
-def case_hash(case):
-    import numpy as np
-
-    suite, task, initial = case
-    states = task_states(suite, task)
-    if not 0 <= initial < len(states):
-        raise ValueError(f"LIBERO initial state index is out of range: {case}")
-    state = states[initial]
-    return hashlib.sha256(np.asarray(state).tobytes()).hexdigest()
-
-
-@lru_cache(maxsize=16)
-def task_states(suite, task):
-    from libero.libero import benchmark
-
-    definition = benchmark.get_benchmark_dict()[suite]()
-    if not 0 <= task < definition.n_tasks:
-        raise ValueError(f"LIBERO task index is out of range: {(suite, task)}")
-    return definition.get_task_init_states(task)
 
 
 def validate_split(manifest):
@@ -154,44 +101,6 @@ def recover_episode(args, case, state_hash, sample):
 
 
 def episode(args, case, state_hash, sample):
-    from turborua.agent_loop.protocol import InvalidAction, JsonBlockProtocol
-    from turborua.envs.libero import env as upstream
-
-    class PersistentLibero(upstream.LiberoEnv):
-        """Require the matching kept scene before upstream can take its replay path."""
-
-        scene_id = None
-        verdict = None
-
-        def _bind_rendering(self):
-            from libero.libero.envs import OffScreenRenderEnv
-
-            return OffScreenRenderEnv
-
-        def _open_scene(self, *options, **kwargs):
-            if self.scene_id is not None:
-                raise RuntimeError("episode attempted to open a second LIBERO scene")
-            observation = super()._open_scene(*options, **kwargs)
-            self.scene_id = id(self.scene)
-            return observation
-
-        def _take_kept(self, history):
-            saved = super()._take_kept(history)
-            if self.scene_id is not None and (saved is None or id(saved[0]) != self.scene_id):
-                if saved is not None:
-                    saved[0].close()
-                raise RuntimeError("the original LIBERO scene is unavailable")
-            return saved
-
-        def _close_scene(self):
-            try:
-                if self.scene is not None:
-                    self.verdict = bool(self.scene.check_success())
-            finally:
-                super()._close_scene()
-
-    upstream.Milestones.progress = lambda self: None
-    suite, task, initial = case
     directory = episode_path(args.output, case, sample)
     directory.mkdir(parents=True, exist_ok=False)
     seed = args.seed + sample
@@ -206,11 +115,24 @@ def episode(args, case, state_hash, sample):
         "valid": False,
         "reward": None,
     }
-    history, messages = [], []
+    scene, messages = None, []
     turns = 0
     generated = previous_prompt = 0
     started = time.monotonic()
     training = args.split == "train"
+    adapter = get_rua_agent_adapter(args.model_adapter)
+    if training and not adapter.supports_logprobs:
+        raise ValueError(f"model adapter {adapter.name} cannot provide training log probabilities")
+    row["model_adapter"] = adapter.name
+    row["model_adapter_version"] = adapter.version
+    row["action_contract"] = "worldline.rua.pose-action/1"
+    row["execution"] = {
+        "turns": args.turns,
+        "turn_tokens": args.turn_tokens,
+        "episode_tokens": args.episode_tokens,
+        "context": args.context,
+        "episode_timeout": args.episode_timeout,
+    }
 
     def deadline(_signal, _frame):
         raise TimeoutError("LIBERO episode wall-clock budget exhausted")
@@ -218,100 +140,123 @@ def episode(args, case, state_hash, sample):
     previous_handler = signal.signal(signal.SIGALRM, deadline)
     signal.alarm(args.episode_timeout)
     try:
-        env = PersistentLibero(suite=suite, task_id=task, trial_id=initial)
-        result = env.rollout(history, None)
-        if not upstream.LiberoEnv._kept:
-            raise RuntimeError("LIBERO scene retention is required")
-        scene = next(iter(upstream.LiberoEnv._kept.values()))[2]
-        if scene.check_success():
-            raise RuntimeError("initial state already satisfies the task")
-        template = (Path(upstream.__file__).parents[1] / "system_prompt.md").read_text()
-        prompt = JsonBlockProtocol.system_prompt(template, env.environment_prompt(result), result["instruction"])
-        messages.append({"role": "system", "content": prompt})
+        scene = LiberoScene(case)
+        observation = RUAObservation.from_mapping(scene.observation())
+        messages.append(adapter.system_message(scene.instruction, adapter.action_schema, scene.system_environment))
         write_json(directory / "system.json", messages[0])
         row["termination"] = "turn_budget"
         with (directory / "turns.jsonl").open("w", buffering=1) as journal:
             for turn in range(args.turns):
-                budget = min(args.turn_tokens, args.episode_tokens - generated, args.context - previous_prompt - 2048)
+                budget = min(
+                    args.turn_tokens,
+                    args.episode_tokens - generated,
+                    args.context - previous_prompt - adapter.context_reserve,
+                )
                 if budget < 1:
                     row["termination"] = "token_budget"
                     break
-                reminder = "The current camera frames follow. End your response with one json block containing the next action."
-                content = [{"type": "text", "text": JsonBlockProtocol.turn_text(result["state"], reminder)}]
-                for name, image in zip(env.CAMERAS, result["images"]):
-                    filename = f"turn-{turn:03d}-{name}.png"
-                    image.save(directory / filename)
-                    content.extend([{"type": "text", "text": f"[{name}]"}, {"type": "image", "path": filename}])
-                messages.append({"role": "user", "content": content})
-                response = chat(args.endpoint, args.model, messages, directory, seed, budget, training)
+                image_paths = []
+                for frame in observation.images:
+                    filename = f"turn-{turn:03d}-{frame.name}.png"
+                    (directory / filename).write_bytes(base64.b64decode(frame.data))
+                    image_paths.append(filename)
+                request_observation = adapter.observation_message(observation)
+                image_index = 0
+                archived_content = []
+                for part in request_observation["content"]:
+                    if part["type"] == "image_url":
+                        archived_content.append({"type": "image", "path": image_paths[image_index]})
+                        image_index += 1
+                    else:
+                        archived_content.append(part)
+                if image_index != len(image_paths):
+                    raise ValueError("model adapter changed the number of canonical camera frames")
+                archived_observation = {**request_observation, "content": archived_content}
+                messages.append(archived_observation)
+                response = chat(args.endpoint, args.model, messages, directory, seed, budget, adapter, training)
                 turns += 1
                 choice = response["choices"][0]
                 usage = response["usage"]
                 generated += usage["completion_tokens"]
                 previous_prompt = usage["prompt_tokens"] + usage["completion_tokens"]
-                message = choice["message"]
-                reasoning = message.get("reasoning") or message.get("reasoning_content") or ""
-                answer = (message.get("content") or "").rsplit("</think>", 1)[-1]
+                assistant = adapter.assistant_message(choice["message"])
                 record = {
                     "turn": turn,
                     "request_message_count": len(messages),
                     "observation": messages[-1],
-                    "assistant": {"role": "assistant", "reasoning_content": reasoning, "content": answer},
+                    "assistant": assistant,
                     "usage": usage,
                     "max_tokens": budget,
                     "finish_reason": choice["finish_reason"],
                 }
                 if training:
-                    prompt_ids, response_ids, logprobs = sampled_tokens(response)
+                    prompt_ids, response_ids, logprobs = adapter.sampled_tokens(response)
                     record.update(
                         prompt_ids=prompt_ids,
                         response_ids=response_ids,
                         old_logprobs=logprobs,
                         response_mask=[1] * len(response_ids),
                     )
-                blocks = JsonBlockProtocol.JSON_BLOCK_PATTERN.findall(answer)
                 try:
-                    if not blocks:
-                        raise InvalidAction("missing fenced JSON")
-                    action = json.loads(blocks[-1])
-                    JsonBlockProtocol.check_action(action, env.SCHEMA)
-                except (ValueError, OverflowError) as error:
-                    record["invalid_action"] = str(error)
+                    action = adapter.parse_action(
+                        assistant["content"],
+                        finish_reason=choice["finish_reason"],
+                        observation=observation,
+                        action_schema=adapter.action_schema,
+                    )
+                except InvalidAction as error:
+                    reason = "truncated" if choice["finish_reason"] == "length" else "invalid_action"
+                    record[reason] = str(error)
                     journal.write(json.dumps(record, allow_nan=False) + "\n")
-                    row["termination"] = "invalid_action"
+                    row["termination"] = reason
                     break
                 messages.append(record["assistant"])
-                result = env.rollout(history, action)
-                history.extend(result["actions"])
-                record.update(action=action, native_steps_total=len(history), motion_outcome=result["outcome"])
+                previous_steps = scene.control_steps
+                observation = RUAObservation.from_mapping(scene.step(action))
+                record.update(
+                    action=action,
+                    native_steps_total=scene.control_steps,
+                    motion_outcome=observation.feedback.get("reason") if observation.feedback else None,
+                    feedback={
+                        "state": observation.state,
+                        "executed": scene.control_steps - previous_steps,
+                        "done": observation.done,
+                    },
+                )
                 journal.write(json.dumps(record, allow_nan=False) + "\n")
-                if result["done"]:
-                    row["termination"] = result["outcome"] or "control_budget"
+                if observation.done:
+                    row["termination"] = (
+                        observation.feedback.get("reason") if observation.feedback else "control_budget"
+                    )
                     break
-        if upstream.LiberoEnv._kept:
-            _, (_, _, kept_scene, _, _) = upstream.LiberoEnv._kept.popitem()
-            try:
-                env.verdict = bool(kept_scene.check_success())
-            finally:
-                kept_scene.close()
-        if env.verdict is None:
-            raise RuntimeError("LIBERO verifier did not return a verdict")
-        row.update(valid=True, reward=int(env.verdict), verifier="LIBERO check_success", turns=turns, tokens=generated)
+        row.update(
+            valid=True, reward=int(scene.verify()), verifier="LIBERO check_success", turns=turns, tokens=generated
+        )
     except Exception as error:
         row.update(error=f"{type(error).__name__}: {error}", termination="infra_error")
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous_handler)
-        while upstream.LiberoEnv._kept:
-            _, (_, _, scene, _, _) = upstream.LiberoEnv._kept.popitem()
-            scene.close()
-    row.update(native_steps=len(history), duration_sec=time.monotonic() - started)
+        if scene is not None:
+            try:
+                scene.close()
+            except Exception as error:
+                row.update(
+                    valid=False, reward=None, error=f"{type(error).__name__}: {error}", termination="infra_error"
+                )
+    row.update(
+        native_steps=scene.control_steps if scene else 0,
+        duration_sec=time.monotonic() - started,
+        tokens=generated,
+        turns=turns,
+    )
     write_json(directory / "result.json", row)
     return row
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model-adapter", default="qwen3-thinking")
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--policy-sha256", required=True)
@@ -345,7 +290,6 @@ def main():
         or args.infra_retries < 0
     ):
         parser.error("worker, sample and budget values must be positive")
-    os.environ.update(TURBORUA_PROCESS_REWARD="0", TURBORUA_EFFICIENCY="0", LIBERO_KEPT_SCENES="1")
     manifest = json.loads(args.split_manifest.read_text())
     hashes = validate_split(manifest)
     available = {tuple(case) for case in manifest[args.split]}

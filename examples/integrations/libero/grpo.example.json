@@ -1,4 +1,5 @@
 {
+  "model_adapter": "qwen3-thinking",
   "base_model": "/path/to/epoch_1",
   "base_sha256": "REPLACE_WITH_MODEL_SAFETENSORS_SHA256",
   "steps": 3,
@@ -137,7 +138,7 @@
   "sim_python": "/path/to/libero-env/bin/python",
   "learner_python": "/path/to/learner-env/bin/python",
   "sim_env": {
-    "PYTHONPATH": "/path/to/TurboRUA",
+    "PYTHONPATH": ".",
     "LIBERO_CONFIG_PATH": "/path/to/libero-config",
     "MUJOCO_GL": "egl",
     "OMP_NUM_THREADS": "1",
@@ -165,7 +166,7 @@
     "transformers": "5.10.4",
     "mujoco": "2.3.7",
     "robosuite": "1.4.0",
-    "protocol": "TurboRUA Qwen3.5 thinking, dual 512px, fenced pose JSON"
+    "protocol": "Worldline canonical pose action with the Qwen3 thinking adapter"
   },
   "evaluation": {
     "turns": 220,

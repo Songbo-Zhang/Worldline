@@ -57,9 +57,10 @@ ruff format --check worldline tests
 - **Native LIBERO execution and data collection.** Evaluation and collection share the Worldline
   pose controller, with compact feedback, settling after stalls, and a default 50 control steps
   per target. A scripted LIBERO Spatial grasp-and-place fixture passed the verifier, replayed all
-  94 control steps, and exported one SFT example. Collecting teacher trajectories at scale and
-  fine-tuning a VLM directly on those Worldline traces are still open. See
-  [RUA usage and integration](docs/worldline/rua.md).
+  94 control steps, and exported one SFT example. The pinned inventory covers 6,500 initial states
+  across all five LIBERO suites. A full-suite factory dry-run planned all 6,500 tasks. Collecting
+  teacher trajectories at scale and fine-tuning a VLM directly on Worldline traces are still open.
+  See [RUA usage and integration](docs/worldline/rua.md).
 - **Distributed visual SFT.** Qwen3.5-4B completed one epoch (822 updates) on the 3,288 released
   TurboRUA trajectories with original images, reasoning, and actions, using two GPUs with ZeRO-2,
   sequence parallelism, and CPU offload. The full epoch-1 checkpoint was exported and reloaded for
@@ -69,25 +70,25 @@ ruff format --check worldline tests
   Worldline model-facing prompt and action format. The model requested zero arm motion on 3,497 of
   3,500 turns. Re-evaluation on the same initial states restored meaningful first-step motion and
   task successes using TurboRUA's prompts, observations, thinking, action format, and controller.
-  Those settings changed together. The 100-case re-evaluation was still running at handoff.
-  Record the final verifier results as the SFT baseline. The split tests familiar tasks on held-out
-  initial states. Local checks found no matching official training demonstration initial states,
-  but the released trajectories do not carry per-episode initial-state IDs.
+  Those settings changed together. The available paired report contains one scored initial state,
+  with reward 1 for both epoch 1 and the updated checkpoint. The planned 100-case re-evaluation is
+  not complete. The split tests familiar tasks on held-out initial states. Local checks found no
+  matching official training demonstration initial states, but the released trajectories do not
+  carry per-episode initial-state IDs.
+- **Second VLM adapter smoke.** SmolVLM2-2.2B-Instruct loaded from a local checkpoint and completed
+  three rounds of dual-camera inference through `base-pose-json`. All three canonical no-op actions
+  reached the Worldline controller, and the trusted verifier returned reward 0. This verifies the
+  inference handoff only. SmolVLM2 has not completed SFT through the external trainer contract.
 
 ### Next milestone
 
-Run one reproducible **online LIBERO RL update** from the epoch-1 SFT checkpoint:
+Build a reusable visual SFT path for LIBERO while preserving the trainer boundary:
 
-1. Start from [the live training interfaces](docs/worldline/live-training.md), including
-   `NativeTrainingSession` and the episode service. Trace the chosen LIBERO environment and sampler
-   path end to end and wire any missing integration so one simulator session spans the whole rollout.
-2. Collect a small batch on declared training initial states. Match the model-facing protocol to
-   the checkpoint. Carry the generated response tokens, response masks, and log probabilities
-   through to the external trainer. Use the trusted LIBERO binary verifier for fresh rollout
-   rewards. Keep valid failures (reward 0) distinct from unscorable infrastructure failures.
-3. Verify one real optimizer update, export and reload the updated weights, then compare to epoch 1
-   under the same closed-loop protocol on held-out initial states. Keep the held-out cases out of
-   online rollout collection.
+1. Complete a real resumable visual SFT job through the external trainer contract using Worldline-generated Data Factory traces. Verify tokenizer, processor, chat template, image inputs, assistant masks, exported checkpoint identity, and held-out paired evaluation. SmolVLM2 currently has inference-path evidence only.
+2. Extend the source inventory, native task generation and evaluation manifests across all official LIBERO suites. Preserve explicit initial-state split groups and keep evaluation states out of training.
+3. Keep the checkpoint-specific Qwen compatibility mapping isolated from the canonical model adapter contract. Validate additional model families as full training integrations, not only inference adapters.
+
+No increase in collected training episodes is required to build these interfaces. GRPO remains the verified online RL path. PPO can use the same protocol, source manifests, rollout evidence and paired evaluation once a PPO trainer is selected.
 
 ## Embodied First Exam (EFE)
 

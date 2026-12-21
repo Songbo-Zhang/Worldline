@@ -134,6 +134,14 @@ def serving(cfg, policy, logfile, context, gpu, *, cancelled=None):
                     model = json.load(reply)["data"][0]
                 if model["id"] != "policy" or Path(model["root"]).resolve() != policy:
                     raise RuntimeError("sampler loaded the wrong checkpoint")
+                write_json(
+                    logfile.with_suffix(".loaded.json"),
+                    {
+                        "served_model": model["id"],
+                        "checkpoint": str(policy),
+                        "ready": True,
+                    },
+                )
                 break
             except (urllib.error.URLError, TimeoutError):
                 time.sleep(3)
@@ -165,6 +173,8 @@ def collect_wave(cfg, step, wave, cases, policy, sha, directory, endpoint, *, ca
     command = [
         cfg["sim_python"],
         str(Path(__file__).with_name("grpo_rollout.py")),
+        "--model-adapter",
+        cfg.get("model_adapter", "qwen3-thinking"),
         "--endpoint",
         endpoint,
         "--model",

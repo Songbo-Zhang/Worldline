@@ -99,6 +99,7 @@ def evaluate_native(
     runtime_config = {}
     timings = {}
     provider_failure = None
+    agent = None
     try:
         stage = time.monotonic()
         environment = (
@@ -179,13 +180,20 @@ def evaluate_native(
         if environment is not None:
             metrics.update(getattr(environment, "timings", {}))
             environment.close()
+        for name in ("invalid_actions", "truncated_actions"):
+            value = getattr(agent, "outcome_metrics", {}).get(name)
+            if type(value) is int and value >= 0:
+                metrics.setdefault(name, value)
+        tools = environment.spec.get("tools", []) if environment is not None else []
+        trajectory_tools = getattr(agent, "trajectory_tools", tools)
         write_json(
             run_dir / "agent" / "trajectory.json",
             {
                 "schema_version": "worldline.messages/0.2",
                 "session_id": run_id,
                 "messages": media.externalize(messages),
-                "tools": environment.spec.get("tools", []) if environment is not None else [],
+                "tools": trajectory_tools,
+                "execution": runtime_config.get("settings", {}),
             },
         )
     media_files, media_bytes = media.inventory()
@@ -218,6 +226,17 @@ def evaluate_native(
         "environment_spec_hash": environment_spec_hash,
     }
     key = hashlib.sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()
+    task_metadata = {}
+    if "action_contract" in task.metadata:
+        task_metadata = {
+            key: task.metadata[key] for key in ("source", "split_group", "action_contract") if key in task.metadata
+        }
+        task_metadata["evaluation"] = record.metadata["evaluation"]
+        task_metadata["agent_runtime_config"] = runtime_config
+        settings = runtime_config.get("settings", {})
+        if isinstance(settings.get("model_adapter"), str):
+            task_metadata["model_adapter"] = settings["model_adapter"]
+            task_metadata["model_adapter_version"] = settings.get("model_adapter_version")
     result = NormalizedResult(
         "worldline.result/0.1",
         task.environment,
@@ -238,6 +257,7 @@ def evaluate_native(
         retryable=retryable,
         logical_trial_id=logical_trial_id,
         attempt=attempt,
+        task_metadata=task_metadata,
     )
     write_json(run_dir / "result.normalized.json", asdict(result))
     record = replace(

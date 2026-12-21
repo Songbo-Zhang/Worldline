@@ -106,6 +106,7 @@ def build_report(inputs: Sequence[Path]) -> dict[str, Any]:
     summary, attempts = Accumulator(), Accumulator()
     by_task, by_configuration, by_agent, evaluations = (defaultdict(Accumulator) for _ in range(4))
     versions = defaultdict(set)
+    model_adapters = defaultdict(Accumulator)
     superseded = 0
     with DiskIndex() as seen:
         for path in iter_result_paths(inputs):
@@ -120,6 +121,13 @@ def build_report(inputs: Sequence[Path]) -> dict[str, Any]:
             if record.get("counted") is False:
                 continue
             summary.add(record)
+            metadata = record.get("task_metadata") or {}
+            runtime = metadata.get("agent_runtime_config") or {}
+            settings = runtime.get("settings") or {}
+            adapter = metadata.get("model_adapter", settings.get("model_adapter"))
+            version = metadata.get("model_adapter_version", settings.get("model_adapter_version"))
+            if isinstance(adapter, str):
+                model_adapters[f"{adapter}@{version}" if version else adapter].add(record)
             task = str(record.get("task_id") or "unknown")
             configuration = str(record.get("comparison_key") or f"{task}@unversioned")
             versions[task].add(configuration)
@@ -135,12 +143,14 @@ def build_report(inputs: Sequence[Path]) -> dict[str, Any]:
         "inputs": [str(path.resolve()) for path in inputs],
         "summary": summary.result(),
         "superseded_attempts": superseded,
+        "all_attempt_outcomes": dict(attempts.outcomes),
         "all_attempt_usage_totals": dict(sorted(attempts.usage.items())),
         "batches": batch_summaries,
         "evaluations": {key: group.result() for key, group in sorted(evaluations.items())},
         "tasks": {key: group.result() for key, group in sorted(by_task.items())},
         "configurations": {key: group.result() for key, group in sorted(by_configuration.items())},
         "agents": {key: group.result() for key, group in sorted(by_agent.items())},
+        "model_adapters": {key: group.result() for key, group in sorted(model_adapters.items())},
         "warnings": {"mixed_task_configurations": mixed_tasks},
     }
 

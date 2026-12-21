@@ -20,6 +20,7 @@ def argv_array(value):
 
 def add_commands(commands):
     commands.add_parser("harnesses", help="List lazy Harness plugins and model protocols")
+    commands.add_parser("rua-model-adapters", help="List installed RUA model input/output adapters")
     commands.add_parser("suites", help="List packaged integration suites")
     run = commands.add_parser("run", help="Evaluate a model with a selected Harness; own serving when needed")
     reference = run.add_mutually_exclusive_group(required=True)
@@ -56,9 +57,12 @@ def add_commands(commands):
     run.add_argument("--context-mb", type=int, default=8)
     run.add_argument("--max-output-tokens", type=int, default=2048)
     run.add_argument("--max-total-tokens", type=int)
-    run.add_argument("--temperature", type=float, default=0)
-    run.add_argument("--top-p", type=float, default=1)
+    run.add_argument("--temperature", type=float)
+    run.add_argument("--top-p", type=float)
     run.add_argument("--sampling-seed", type=int)
+    run.add_argument("--model-adapter", default="base-pose-json", help="registered RUA model input/output adapter")
+    run.add_argument("--context-tokens", type=int, help="RUA model-adapter context token budget")
+    run.add_argument("--episode-tokens", type=int, help="RUA model-adapter episode completion-token budget")
     run.add_argument("--endpoint-concurrency", type=int, default=4)
     run.add_argument("--endpoint-rpm", type=int, default=0)
     run.add_argument("--model-request-timeout", type=float, default=120)
@@ -74,6 +78,19 @@ def dispatch(args, parser):
     from worldline.harnesses import get_harness, harness_plugins
     from worldline.suites import builtin_suites
 
+    if args.command == "rua-model-adapters":
+        from worldline.adapters.rua.model import rua_agent_adapters
+
+        print(
+            json.dumps(
+                [
+                    {"name": adapter.name, "version": adapter.version, "logprobs": adapter.supports_logprobs}
+                    for adapter in rua_agent_adapters().values()
+                ],
+                indent=2,
+            )
+        )
+        return 0
     if args.command == "harnesses":
         print(
             json.dumps(
@@ -122,13 +139,27 @@ def dispatch(args, parser):
             "max_context_bytes": args.context_mb * 1024 * 1024,
             "max_output_tokens": args.max_output_tokens,
             "max_total_tokens": args.max_total_tokens,
-            "temperature": args.temperature,
-            "top_p": args.top_p,
+            "temperature": args.temperature if args.temperature is not None else 0,
+            "top_p": args.top_p if args.top_p is not None else 1,
             "sampling_seed": args.sampling_seed,
             "endpoint_concurrency": args.endpoint_concurrency,
             "endpoint_rpm": args.endpoint_rpm,
             "request_timeout_sec": args.model_request_timeout,
         }
+        if args.harness == "rua-model":
+            if args.context_images is not None or args.max_total_tokens is not None:
+                raise ValueError("RUA model adapters retain their full image history; use token budgets")
+            options.update(
+                max_output_tokens=16384,
+                max_context_bytes=None,
+                model_adapter=args.model_adapter,
+                context_tokens=args.context_tokens or 98304,
+                episode_tokens=args.episode_tokens or 65536,
+            )
+        elif (
+            args.context_tokens is not None or args.episode_tokens is not None or args.model_adapter != "base-pose-json"
+        ):
+            raise ValueError("RUA token budgets and --model-adapter require --harness rua-model")
         if args.harness == "codex":
             options["codex"] = {
                 "executable": args.codex_executable,

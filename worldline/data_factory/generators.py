@@ -100,8 +100,10 @@ def _build_template(request, output):
 def task_generators() -> dict[str, TaskGenerator]:
     from worldline.domains.rua.data import reach_generator
 
+    from worldline.domains.rua.libero_data import generator as libero_generator
+
     native = TaskGenerator("native-template", "*", "native-template/0.1", _build_template, _template_inputs)
-    registered = {plugin.name: plugin for plugin in (native, reach_generator())}
+    registered = {plugin.name: plugin for plugin in (native, reach_generator(), libero_generator())}
     for entry in entry_points(group="worldline.task_generators"):
         plugin = entry.load()()
         if not isinstance(plugin, TaskGenerator) or plugin.name != entry.name:

@@ -181,7 +181,7 @@ def execution_profile_id(plan):
 
 
 def compact_pose_feedback(feedback):
-    """Project native diagnostics onto the feedback expected by a TurboRUA-trained policy."""
+    """Project native diagnostics onto the named-pose policy feedback contract."""
     reasons = {"task_success": "done", "stalled": "stopped", "gripper_blocked": "stopped"}
     return {
         "translation_cm": feedback["translation_cm"],

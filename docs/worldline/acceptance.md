@@ -52,3 +52,10 @@ trainer 用 `EpisodeClient.call("begin", task_key="reach")` 为每个 policy sam
 ## 自动 CI 注册
 
 `docs/worldline/ci/worldline.yml` 是可执行的 Python 3.12/3.13 模板，包含平台测试、Ruff、contract check 和构建。当前 GitHub 发布 token 没有 workflow scope，模板尚未注册。具备对应权限后放入 `.github/workflows/worldline.yml` 即可；本地提交/推送检查继续有效。Docker/GPU、正式 benchmark、OSWorld VM 和具体 trainer 作业应接到对应资源的验收 runner。
+
+## LIBERO 视觉闭环
+
+使用 [LIBERO 工厂配方](data-factory.md#libero-初态来源)。
+目前已验证全部五个 LIBERO suite 的 task/state inventory，以及 Spatial 的真实采集和配对 verifier 路径。Qwen3.5-4B 在 TurboRUA 轨迹上完成一次本地视觉 SFT smoke，并重载 checkpoint。SmolVLM2-2.2B-Instruct 在一个 LIBERO Spatial evaluation 初态上通过 Worldline adapter 连续执行三轮双相机推理和控制器交接，但输出三次 no-op 并得到 verifier 0。尚未验证 SmolVLM2 的 SFT 更新，也尚未完成全 Spatial held-out 评测。
+恢复演练可先停止领取，再核对已评分的终局和模型请求计数；
+注入暂时模型服务故障时应有可追溯的旧 attempt 和新的场景。

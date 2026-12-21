@@ -228,6 +228,7 @@ def _build_parser() -> argparse.ArgumentParser:
     training = commands.add_parser("train", help="Validate inputs and run an independent training backend")
     training.add_argument("config", type=Path)
     training.add_argument("--dry-run", action="store_true")
+    training.add_argument("--resume", type=Path, help="Resume the recorded job directory or manifest")
     return parser
 
 
@@ -238,7 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from worldline.data_factory.cli import dispatch
 
         return dispatch(args, parser)
-    if args.command in {"run", "harnesses", "suites"}:
+    if args.command in {"run", "harnesses", "rua-model-adapters", "suites"}:
         from worldline.evaluation_cli import dispatch
 
         return dispatch(args, parser)
@@ -439,7 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if args.command == "train":
         try:
-            manifest, path = train(args.config, dry_run=args.dry_run)
+            manifest, path = train(args.config, dry_run=args.dry_run, resume=args.resume)
         except (ValueError, OSError, KeyError) as error:
             parser.error(str(error))
         print(json.dumps({"status": manifest["status"], "manifest": str(path)}, indent=2))
