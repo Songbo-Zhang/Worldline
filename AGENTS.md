@@ -54,41 +54,40 @@ ruff format --check worldline tests
 
 ### Validation so far
 
-- **Data production.** The data factory generates versioned tasks and exports verified trajectories
-  as SFT, preference, and RL data where the evidence supports each format. The LIBERO pose entry
-  point shares its observation, action, feedback, budgets, and scoring between evaluation and training
-  collection. A fixture verified export and held-out exclusion. Successful multi-turn LIBERO visual
-  demonstrations still need to be collected for training.
-- **Post-training.** An external Qwen3.5-9B smoke run verified single-GPU RGB LoRA SFT, weight updates,
-  adapter reload, and visual reevaluation on the native MuJoCo reach fixture. The two-GPU DDP smoke
-  run used text state. Training directly from Worldline-exported multi-turn LIBERO image trajectories,
-  distributed visual SFT, and online RL updates remain to be validated.
-- **Inference and evaluation.** Qwen3.5-9B has received two camera images and robot state, executed pose
-  actions, and received feedback and independent LIBERO verdicts. A reference policy completed one
-  official initial state through the same controller. Token-aware trimming extended live model
-  rollouts. Sampled model runs still failed and the extended blocked run showed no recovery. The
-  earlier 0/600 baseline used the previous direct-control protocol.
-  [RUA usage and integration](docs/worldline/rua.md)
+- **Native LIBERO execution and data collection.** Evaluation and collection share the Worldline
+  pose controller, with compact feedback, settling after stalls, and a default 50 control steps
+  per target. A scripted LIBERO Spatial grasp-and-place fixture passed the verifier, replayed all
+  94 control steps, and exported one SFT example. Collecting teacher trajectories at scale and
+  fine-tuning a VLM directly on those Worldline traces are still open. See
+  [RUA usage and integration](docs/worldline/rua.md).
+- **Distributed visual SFT.** Qwen3.5-4B completed one epoch (822 updates) on the 3,288 released
+  TurboRUA trajectories with original images, reasoning, and actions, using two GPUs with ZeRO-2,
+  sequence parallelism, and CPU offload. The full epoch-1 checkpoint was exported and reloaded for
+  evaluation. SFT was deliberately stopped during epoch 2 at global update 977. Epoch 1 is the
+  available model export and does not include optimizer state.
+- **Closed-loop evaluation.** Epoch 1 scored 0/100 on the fixed LIBERO Spatial split with the earlier
+  Worldline model-facing prompt and action format. The model requested zero arm motion on 3,497 of
+  3,500 turns. Re-evaluation on the same initial states restored meaningful first-step motion and
+  task successes using TurboRUA's prompts, observations, thinking, action format, and controller.
+  Those settings changed together. The 100-case re-evaluation was still running at handoff.
+  Record the final verifier results as the SFT baseline. The split tests familiar tasks on held-out
+  initial states. Local checks found no matching official training demonstration initial states,
+  but the released trajectories do not carry per-episode initial-state IDs.
 
 ### Next milestone
 
-Run a reproducible **LIBERO visual data → VLM SFT → held-out RUA reevaluation** experiment:
+Run one reproducible **online LIBERO RL update** from the epoch-1 SFT checkpoint:
 
-1. Collect a small set of verified successful trajectories from declared training initial states.
-   Preserve both camera views, pose actions, and execution feedback for alignment, grasp, lift,
-   transport, and release. Include recovery examples where available. Declare the held-out cases in
-   advance and document whether the split tests unseen initial states or unseen tasks.
-2. Use the existing `worldline train` external-trainer entry point to consume the exported trajectories.
-   Verify image loading and preprocessing, assistant action supervision, weight updates, and adapter
-   reload on a small real-data run before scaling to distributed visual SFT.
-3. Compare the base model and the trained adapter on the same held-out cases with the same pose
-   protocol, context policy, and budgets. Report verifier success alongside alignment, lift, and
-   response to blocked actions where measurable. Use the base model evaluated under the current pose
-   protocol as the paired comparison.
-
-Advance this milestone through a reloaded adapter and a scored held-out comparison. Record the
-observed result and use it to decide whether to expand demonstrations, collect more recovery data,
-or evaluate online RL.
+1. Start from [the live training interfaces](docs/worldline/live-training.md), including
+   `NativeTrainingSession` and the episode service. Trace the chosen LIBERO environment and sampler
+   path end to end and wire any missing integration so one simulator session spans the whole rollout.
+2. Collect a small batch on declared training initial states. Match the model-facing protocol to
+   the checkpoint. Carry the generated response tokens, response masks, and log probabilities
+   through to the external trainer. Use the trusted LIBERO binary verifier for fresh rollout
+   rewards. Keep valid failures (reward 0) distinct from unscorable infrastructure failures.
+3. Verify one real optimizer update, export and reload the updated weights, then compare to epoch 1
+   under the same closed-loop protocol on held-out initial states. Keep the held-out cases out of
+   online rollout collection.
 
 ## Embodied First Exam (EFE)
 
