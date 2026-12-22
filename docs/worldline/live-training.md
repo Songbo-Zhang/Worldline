@@ -153,6 +153,11 @@ python -m examples.integrations.libero.verl_run "$CONFIG"
 python -m examples.integrations.libero.verl_run "$CONFIG" --resume
 ```
 
+示例以 LoRA 训练 Qwen checkpoint。actor 和 vLLM 加载同一份基础权重，
+由 verl 同步 LoRA 参数。示例的 `external_lib` 修复 verl 0.10.0 在等长
+Qwen 多模态 batch 中的 position ID 布局，保留原始位置值。使用其他 verl
+版本之前需要重新检查这一接口。该版本的模型处理器注册表还没有接入 SmolVLM2。
+
 恢复使用相同配置、模型、训练数据和已发布的 verl FSDP checkpoint。
 held-out 初态由独立评测流程使用。示例禁用了 trainer 内部验证，配置中的
 `val_files` 仅用于初始化 verl 的 dataloader。

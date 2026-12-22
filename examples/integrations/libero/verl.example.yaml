@@ -16,6 +16,7 @@ data:
 actor_rollout_ref:
   model:
     path: /path/to/model
+    external_lib: worldline.learning.verl_positions
     use_remove_padding: false
     use_fused_kernels: false
     override_config:
