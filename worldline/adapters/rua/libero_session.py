@@ -221,6 +221,7 @@ class LiberoScene:
             "images": frames,
             "feedback": self.feedback,
             "done": self.done,
+            "native_steps": self.control_steps,
             "adapter_context": state_context,
         }
 

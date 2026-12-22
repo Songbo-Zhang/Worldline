@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections import OrderedDict
 from dataclasses import asdict
 from pathlib import Path
-from collections import OrderedDict
 
-from worldline.learning.rollout import NativeTrainingSession
 from worldline.data_index import DiskIndex
+from worldline.learning.rollout import NativeTrainingSession
 from worldline.media import hydrate_media
 
 
@@ -63,7 +63,13 @@ class EpisodeRegistry:
                 raise RuntimeError("training registry is closed")
             self.sessions[session.run_id] = session
             self.responses[session.run_id] = OrderedDict()
-        return {"episode_id": session.run_id, **initial}
+        return {
+            "episode_id": session.run_id,
+            **initial,
+            "source": session.definition.environment_config.get("source", {}),
+            "max_turns": session.definition.max_turns,
+            "max_actions": session.definition.max_actions,
+        }
 
     def advance(self, episode_id, message, *, request_id):
         if not isinstance(request_id, str) or not request_id:
@@ -101,6 +107,13 @@ class EpisodeRegistry:
 
     def context(self, episode_id, *, max_images=8):
         return self.sessions[episode_id].model_context(max_images)
+
+    def observe(self, episode_id):
+        session = self.sessions[episode_id]
+        with session.lock:
+            if session.result is not None or session.view is None:
+                raise RuntimeError("training episode is not active")
+            return session.view.observe()
 
     def release_tool(self, episode_id):
         return {"episode_id": episode_id, "retained": True}

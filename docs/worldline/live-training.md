@@ -122,6 +122,43 @@ epoch-1 成功 2/2，更新后成功 1/2。第二个回合用尽 220 个控制�
 
 ## LIBERO GRPO 连续训练与恢复
 
+### verl AgentLoop 集成
+
+`verl.example.yaml` 使用 verl 0.10.0 的 GRPO trainer 和异步 vLLM rollout。
+`worldline_libero` AgentLoop 从 episode service 获取初始观测，在同一场景
+逐轮提交 canonical RUA action。verl 保留实际生成的 token 和 logprob，
+环境反馈的 response mask 为 0。可信 `finish` 仅在终局提供奖励。
+不可评分的基础设施错误在重试耗尽后中止该批采样，有效任务失败保留 reward 0。
+
+使用独立 Python 3.12 环境安装 verl 0.10.0 及其匹配的 vLLM/FSDP GPU 依赖，
+并让 trainer 和 Ray worker 能导入此 checkout。配置好独立 LIBERO 模拟器解释器、
+LIBERO 资产路径及与清单一致的 EGL 渲染器。先按[工厂文档](data-factory.md#libero-初态来源)
+生成全套任务包，再准备 train-only Parquet 和与之绑定的 episode service 配置。
+
+```bash
+python -m examples.integrations.libero.verl_data \
+  examples/data-factory/libero/inventory.json \
+  examples/data-factory/libero/split.json "$FACTORY/tasks" runs/libero-verl/train.parquet
+python -m worldline.learning.service runs/libero-verl/train.service.toml
+```
+
+复制 `examples/integrations/libero/verl.example.yaml`，填写本地模型、数据和输出目录。
+trainer 与 episode service 默认在同一主机运行。用 `WORLDLINE_RUA_MODEL_ADAPTER`
+选择与 checkpoint 匹配的 adapter，可用 `WORLDLINE_EPISODE_TURN_LIMIT`
+和 `WORLDLINE_TURN_TOKENS` 配置轮次和单轮生成预算。
+
+```bash
+python -m examples.integrations.libero.verl_run "$CONFIG" --dry-run
+python -m examples.integrations.libero.verl_run "$CONFIG"
+python -m examples.integrations.libero.verl_run "$CONFIG" --resume
+```
+
+恢复使用相同配置、模型、训练数据和已发布的 verl FSDP checkpoint。
+held-out 初态由独立评测流程使用。示例禁用了 trainer 内部验证，配置中的
+`val_files` 仅用于初始化 verl 的 dataloader。
+
+### 自建 runner 与历史验收
+
 `examples/integrations/libero/grpo_run.py` 按顺序启动采样和学习。每步采样
 使用上一步发布的合并权重，采样前核对服务实际加载的 checkpoint，学习前
 核对所有轨迹的策略哈希。训练器始终从原始基座、本轮父 checkpoint 的低秩

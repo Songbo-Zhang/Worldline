@@ -5,9 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 import tomllib
 import urllib.request
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -58,6 +58,7 @@ def server_for(registry, host, port, token=None):
                 method = {
                     "begin": registry.begin,
                     "advance": registry.advance,
+                    "observe": registry.observe,
                     "context": registry.context,
                     "finish": registry.finish,
                     "abort": registry.abort,

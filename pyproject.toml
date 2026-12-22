@@ -14,6 +14,7 @@ rua = ["mujoco==3.3.7", "numpy>=2,<3", "pillow>=11,<12"]
 cua = ["browsergym-core==0.14.3"]
 handoff = ["pyarrow>=19,<27", "pillow>=11,<12"]
 training = ["torch>=2.5,<3", "transformers>=4.51,<5", "datasets>=3,<5", "accelerate>=1,<2"]
+verl = ["verl==0.10.0"]
 dev = ["ruff==0.14.5"]
 serving = ["vllm>=0.11,<1; python_version < '3.14'"]
 

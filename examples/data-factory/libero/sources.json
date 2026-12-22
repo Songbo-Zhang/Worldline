@@ -13,7 +13,7 @@
       "evidence": {
         "inventory": {
           "path": "inventory.json",
-          "sha256": "88f820b835a33fdb0fe09c0bba7d666cdffd34be74274108969bd166cc3e2f54"
+          "sha256": "e6beaba980d4aa4c107be6f49b9c9d029c841c9f8d37ed7bb6e1d5041865b154"
         }
       },
       "metadata": {
@@ -38,7 +38,7 @@
       "evidence": {
         "inventory": {
           "path": "inventory.json",
-          "sha256": "88f820b835a33fdb0fe09c0bba7d666cdffd34be74274108969bd166cc3e2f54"
+          "sha256": "e6beaba980d4aa4c107be6f49b9c9d029c841c9f8d37ed7bb6e1d5041865b154"
         }
       },
       "metadata": {
@@ -63,7 +63,7 @@
       "evidence": {
         "inventory": {
           "path": "inventory.json",
-          "sha256": "88f820b835a33fdb0fe09c0bba7d666cdffd34be74274108969bd166cc3e2f54"
+          "sha256": "e6beaba980d4aa4c107be6f49b9c9d029c841c9f8d37ed7bb6e1d5041865b154"
         }
       },
       "metadata": {

@@ -1,0 +1,76 @@
+# This file contains overrides for verl's packaged ppo_trainer config.
+
+data:
+  train_files: /path/to/libero-verl/train.parquet
+  val_files: /path/to/libero-verl/train.parquet
+  prompt_key: prompt
+  return_raw_chat: true
+  max_prompt_length: 8192
+  train_batch_size: 10
+  val_batch_size: 10
+  max_response_length: 16384
+  truncation: error
+  apply_chat_template_kwargs:
+    enable_thinking: true
+
+actor_rollout_ref:
+  model:
+    path: /path/to/model
+    use_remove_padding: false
+    use_fused_kernels: false
+    override_config:
+      attn_implementation: sdpa
+    lora_rank: 16
+    lora_alpha: 32
+    target_modules: [v_proj]
+  actor:
+    strategy: fsdp2
+    ppo_mini_batch_size: 10
+    ppo_micro_batch_size_per_gpu: 1
+    use_dynamic_bsz: true
+    checkpoint:
+      save_contents: [model, optimizer, extra, hf_model]
+    ppo_max_token_len_per_gpu: 24576
+    optim:
+      lr: 0.00001
+  rollout:
+    name: vllm
+    mode: async
+    load_format: safetensors
+    engine_kwargs:
+      vllm:
+        skip_mm_profiling: true
+        limit_mm_per_prompt:
+          video: 0
+    temperature: 1.0
+    top_p: 1.0
+    calculate_log_probs: true
+    gpu_memory_utilization: 0.35
+    tensor_model_parallel_size: 1
+    max_num_batched_tokens: 8192
+    max_model_len: 24576
+    n: 2
+    prompt_length: 8192
+    response_length: 16384
+    multi_turn:
+      enable: true
+      max_assistant_turns: 20
+    agent:
+      default_agent_loop: worldline_libero
+      agent_loop_config_path: verl-agent-loop.yaml
+
+algorithm:
+  adv_estimator: grpo
+  use_kl_in_reward: false
+
+trainer:
+  n_gpus_per_node: 4
+  nnodes: 1
+  total_epochs: 1
+  save_freq: 1
+  val_before_train: false
+  test_freq: -1
+  project_name: worldline-rua
+  experiment_name: libero-verl-grpo
+  logger: [console]
+  default_local_dir: /path/to/output

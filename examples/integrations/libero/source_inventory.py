@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from worldline.adapters.rua.libero_session import backend_identity, case_hash, task_identity
+from worldline.domains.rua.libero_data import INITIALIZATION
 from worldline.run import write_json
 from worldline.storage import file_sha256
 
@@ -67,7 +68,7 @@ def write_full_recipe(inventory_path, recipe_path):
                 'inventory = "inventory.json"',
                 "[task.initialization]",
                 'mode = "physical-snapshot"',
-                'description = "Pinned LIBERO indexed state, simulator seed 7 and ten open-gripper settle steps. Retry starts a fresh scene from the same state."',
+                f"description = {json.dumps(INITIALIZATION['description'])}",
                 "[task.evaluation]",
                 "timeout_sec = 14400",
                 "max_turns = 80",
