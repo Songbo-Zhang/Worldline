@@ -64,3 +64,16 @@ SmolVLM2-2.2B-Instruct 通过 `worldline train` 的外部 trainer 接口，用�
 
 恢复演练可先停止领取，再核对已评分的终局和模型请求计数；
 注入暂时模型服务故障时应有可追溯的旧 attempt 和新的场景。
+
+### verl 在线 GRPO
+
+使用 [LIBERO verl 入口](live-training.md#verl-agentloop-集成)。检查训练 Parquet
+只含声明的训练初态，记录 trainer 配置、模型与划分摘要。每个 rollout 应对应独立
+Worldline episode，逐轮保留采样 token 与 logprob，最终评分由 LIBERO verifier 给出。
+验证时分别检查真实采样、参数更新、checkpoint 恢复、独立 held-out 评测。
+
+首轮 Qwen3.5 GPU 验证中，verl 的 vLLM rollout 在一个训练初态生成三条轨迹。
+Worldline 为三条轨迹均记录有效的 0 分。在独立双轮诊断中，真实 verl tokenizer 与
+Worldline service 走通双相机反馈，预设 token 响应驱动了 8 个原生控制步。
+Qwen3.5 第一次在 actor 重算 logprob 时暴露了等长批次的多模态位置张量布局问题，
+现有回归测试覆盖修复前的等长布局以及原本正确的不等长布局。
