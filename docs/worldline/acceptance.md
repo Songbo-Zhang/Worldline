@@ -77,3 +77,13 @@ Worldline 为三条轨迹均记录有效的 0 分。在独立双轮诊断中，�
 Worldline service 走通双相机反馈，预设 token 响应驱动了 8 个原生控制步。
 Qwen3.5 第一次在 actor 重算 logprob 时暴露了等长批次的多模态位置张量布局问题，
 现有回归测试覆盖修复前的等长布局以及原本正确的不等长布局。
+
+短预算 GPU 作业连续执行两个 optimizer step。作业在第 1 步发布后中断，
+新进程从第 1 步恢复模型、AdamW、RNG 和学习率调度状态并发布第 2 步。
+已检查两个 checkpoint 的 16 个 AdamW 状态计数分别为 1 和 2。第 1 步用
+verl 自带的 FSDP merger 导出，在新的推理进程重载并获得 LIBERO verifier 结果。
+
+六条训练轨迹均得到有效 0 分，两个 checkpoint 的 AdamW 一阶矩均为零。
+这次运行验证了采样、optimizer 执行、保存、恢复与导出。第 2 步发布后，
+trainer 的采样版本统计报错，已补齐版本范围并通过 AgentLoop 回归检查。
+仍需使用有混合奖励的真实训练批次验收非零策略梯度并完成冻结 Spatial 配对复评。

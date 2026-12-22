@@ -94,14 +94,16 @@ class WorldlineLiberoAgentLoop(AgentLoopBase):
         task_key = kwargs["extra_info"]["task_key"]
         for attempt in range(self.infra_retries + 1):
             try:
-                result = await self._rollout(task_key, sampling_params, kwargs["extra_info"])
+                result = await self._rollout(
+                    task_key, sampling_params, kwargs["extra_info"], training="global_steps" in kwargs
+                )
                 result.extra_fields["worldline_infrastructure_retries"] = attempt
                 return result
             except EnvironmentError:
                 if attempt == self.infra_retries:
                     raise
 
-    async def _rollout(self, task_key, sampling_params, provenance):
+    async def _rollout(self, task_key, sampling_params, provenance, *, training):
         start = await self._call("begin", task_key=task_key)
         episode_id = start["episode_id"]
         finalized = False
@@ -134,6 +136,7 @@ class WorldlineLiberoAgentLoop(AgentLoopBase):
             prompt_ids = await self.ct_build_initial_tokens(messages, images=images)
             runtime_ids = list(prompt_ids)
             mask, logprobs = [], []
+            policy_steps = []
             mm_kwargs = self._get_mm_processor_kwargs()
             for turn in range(turns):
                 budget = min(self.turn_tokens, self.rollout_config.response_length - len(mask))
@@ -146,6 +149,12 @@ class WorldlineLiberoAgentLoop(AgentLoopBase):
                     mm_processor_kwargs=mm_kwargs,
                 )
                 elapsed += time.monotonic() - started
+                minimum = output.extra_fields.get("min_global_steps")
+                maximum = output.extra_fields.get("max_global_steps")
+                if type(minimum) is int and type(maximum) is int and 0 <= minimum <= maximum:
+                    policy_steps.extend((minimum, maximum))
+                elif training:
+                    raise EnvironmentError("verl did not report the sampled policy version")
                 if output.stop_reason == "aborted" or not 0 < len(output.token_ids) <= budget:
                     raise EnvironmentError("verl did not return a usable token response")
                 if (
@@ -216,6 +225,9 @@ class WorldlineLiberoAgentLoop(AgentLoopBase):
             retained_prompt = runtime_ids[: len(runtime_ids) - len(mask)]
             if retained_prompt != prompt_ids or len(response) != len(logprobs) or not mask or mask[-1] != 1:
                 raise ValueError("verl changed the rollout prefix or produced misaligned response metadata")
+            policy_range = (
+                {"min_global_steps": min(policy_steps), "max_global_steps": max(policy_steps)} if policy_steps else {}
+            )
             return AgentLoopOutput(
                 prompt_ids=retained_prompt,
                 response_ids=response,
@@ -227,6 +239,7 @@ class WorldlineLiberoAgentLoop(AgentLoopBase):
                 num_turns=turn + 1,
                 metrics=AgentLoopMetrics(generate_sequences=elapsed),
                 extra_fields={
+                    **policy_range,
                     "worldline_episode_id": episode_id,
                     "worldline_task_id": outcome.get("task_id"),
                     "worldline_task_version": outcome.get("task_version"),

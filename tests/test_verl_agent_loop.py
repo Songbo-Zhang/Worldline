@@ -102,8 +102,18 @@ class WorldlineVERLAgentLoopTest(unittest.IsolatedAsyncioTestCase):
         loop.tokenizer = Tokenizer()
         loop.server_manager = Server(
             [
-                self.TokenOutput(token_ids=[10, 11], log_probs=[-0.1, -0.2], stop_reason="completed"),
-                self.TokenOutput(token_ids=[12], log_probs=[-0.3], stop_reason="completed"),
+                self.TokenOutput(
+                    token_ids=[10, 11],
+                    log_probs=[-0.1, -0.2],
+                    stop_reason="completed",
+                    extra_fields={"min_global_steps": 1, "max_global_steps": 2},
+                ),
+                self.TokenOutput(
+                    token_ids=[12],
+                    log_probs=[-0.3],
+                    stop_reason="completed",
+                    extra_fields={"min_global_steps": 2, "max_global_steps": 3},
+                ),
             ]
         )
         image = object()
@@ -139,6 +149,8 @@ class WorldlineVERLAgentLoopTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output.response_mask, [1, 1, 0, 1])
         self.assertEqual(output.response_logprobs, [-0.1, -0.2, 0.0, -0.3])
         self.assertEqual(output.reward_score, 0.0)
+        self.assertEqual(output.extra_fields["min_global_steps"], 1)
+        self.assertEqual(output.extra_fields["max_global_steps"], 3)
         self.assertEqual(output.extra_fields["worldline_episode_id"], "episode-1")
         advances = [payload["message"] for operation, payload in loop.client.calls if operation == "advance"]
         self.assertEqual([message["content"] for message in advances], [responses[(10, 11)], responses[(12,)]])
