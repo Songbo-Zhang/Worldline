@@ -35,9 +35,8 @@ Each rollout has a stable episode ID and each mutating environment request has a
 2. Run a real LIBERO agent-loop episode and verify every action, observation, and final verdict through Worldline.
 3. Run one real GRPO optimizer update with multiple samples per declared training initial state. Verify exact generated token/log-probability alignment, a nonzero optimizer update, and trusted reward propagation.
 4. Interrupt after a published trainer checkpoint, resume in a new process, and verify optimizer counters and policy lineage.
-5. Compare throughput against the current runner on the same model, GPU allocation, train cases, sample count, and budgets. Report episodes/hour, update wall time, valid/invalid/unscorable counts, and accelerator utilization. Do not claim an efficiency gain without this comparison.
-6. Re-run the frozen Spatial held-out comparison with the same protocol, budgets, seeds, controller and verifier. Keep held-out cases out of the verl dataset.
+5. Re-run the frozen Spatial held-out comparison with the same protocol, budgets, seeds, controller and verifier. Keep held-out cases out of the verl dataset.
 
 ## Decision criteria
 
-The migration is accepted when one complete verl GRPO step uses Worldline episodes and trusted rewards, resumes from a real verl checkpoint, and produces auditable metrics. Any throughput claim is reported separately from successful framework integration. If verl's pinned agent-loop API cannot preserve the selected RUA adapter's multimodal inputs and exact sampled-token contract, stop at a tested integration boundary rather than silently fall back to the old sampler.
+The migration is accepted when one complete verl GRPO step uses Worldline episodes and trusted rewards, resumes from a real verl checkpoint, and produces auditable metrics. A throughput comparison with the old runner is outside this migration. If verl's pinned agent-loop API cannot preserve the selected RUA adapter's multimodal inputs and exact sampled-token contract, stop at a tested integration boundary rather than silently fall back to the old sampler.
