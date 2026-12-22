@@ -56,6 +56,11 @@ trainer 用 `EpisodeClient.call("begin", task_key="reach")` 为每个 policy sam
 ## LIBERO 视觉闭环
 
 使用 [LIBERO 工厂配方](data-factory.md#libero-初态来源)。
-目前已验证全部五个 LIBERO suite 的 task/state inventory，以及 Spatial 的真实采集和配对 verifier 路径。Qwen3.5-4B 在 TurboRUA 轨迹上完成一次本地视觉 SFT smoke，并重载 checkpoint。SmolVLM2-2.2B-Instruct 在一个 LIBERO Spatial evaluation 初态上通过 Worldline adapter 连续执行三轮双相机推理和控制器交接，但输出三次 no-op 并得到 verifier 0。尚未验证 SmolVLM2 的 SFT 更新，也尚未完成全 Spatial held-out 评测。
+目前已验证全部五个 LIBERO suite 的 task/state inventory，以及 Spatial 的真实采集和配对 verifier 路径。Qwen3.5-4B 曾在 TurboRUA 数据上进行视觉 SFT 并重载 checkpoint。
+
+SmolVLM2-2.2B-Instruct 通过 `worldline train` 的外部 trainer 接口，用一条 Worldline Data Factory 成功轨迹中的 12 个决策轮完成 24 次 LoRA 更新。每个入选轮保留两路相机图像及该轮完整的 reasoning 和动作，loss 仅覆盖助手输出。作业在第 2 步保存 LoRA 参数、AdamW 状态和 RNG 后中断，用原作业 manifest 恢复并导出。重载后的独立诊断使用训练初态、`base-pose-json` 与完整 JSON 停止规则，两次模型回复均由原生控制器执行，共 7 个控制步。该诊断的可信 verifier 为 0。
+
+冻结的 100 个 Spatial held-out 初态均完成 SmolVLM2 训练前后的配对判分。两侧使用 `qwen3-thinking` 的观测与动作格式、相同原生控制器、双相机当前帧、greedy decoding 和相同的预算。任务成功均为 0/100，最终不可评分的基础设施故障均为 0。训练前有 99 局非法动作、1 局输出截断，训练后分别为 44 局和 56 局，两侧均在执行首条动作前终止。启动时另有 4 次渲染配置不匹配，保留失败记录并在配置修复后重试。这组结果验证了训练与评测链路，也明确了该配方的动作输出限制。
+
 恢复演练可先停止领取，再核对已评分的终局和模型请求计数；
 注入暂时模型服务故障时应有可追溯的旧 attempt 和新的场景。

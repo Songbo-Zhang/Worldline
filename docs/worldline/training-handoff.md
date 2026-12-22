@@ -81,4 +81,4 @@ LIBERO collector 使用版本化 checkpoint 协议，输出包含双相机图像
 
 本地 Qwen3.5 smoke 验证了两轮图像和 response 顺序、真实 processor 与 sampler prompt token IDs 对齐、一次外部权重更新及 checkpoint reload。该单模型实验数据与报告留在忽略的 runs 目录，没有把专用更新脚本纳入平台代码。
 
-正式训练通过独立 trainer 消费 Worldline package。trainer 需要使用与采样 checkpoint 匹配的 processor 和 chat template，保存数据包与模型摘要、trainer 版本、有效训练配置及导出 revision。配对复评通过同一 LIBERO protocol 和 held-out manifest 执行。可恢复的多模型视觉训练交接和完整 Spatial held-out 评测尚未完成。
+正式训练通过独立 trainer 消费 Worldline 数据。trainer 需要使用与目标模型匹配的 processor 和 chat template，保存数据与模型摘要、trainer 版本、有效训练配置及导出 revision。SmolVLM2 验收通过外部命令后端消费工厂导出的 JSONL，实际中断并恢复了训练。配对复评使用同一 LIBERO 协议和冻结的 100 个 held-out 初态。训练与评测范围见 [最终模型验收](acceptance.md#libero-视觉闭环)。

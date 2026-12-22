@@ -209,7 +209,7 @@ worldline factory build examples/data-factory/libero/recipe.toml
 
 实际采集前，设置 `WORLDLINE_LIBERO_PYTHON` 指向包含 LIBERO 和 MuJoCo/robosuite
 依赖的独立解释器，配置 `LIBERO_CONFIG_PATH`、`PYTHONPATH` 和 EGL 变量。这些为 worker
-部署设置。绘制模型能看到的两张图使用示例清单固定的软件 EGL。
+部署设置。EGL 和软件渲染标记须与所用清单的 `backend.renderer` 一致。
 [GRPO 示例](../../examples/integrations/libero/grpo.example.json)列出了渲染和模型服务参数。
 GRPO 示例使用独立 vLLM 进程加载 Qwen 教师，并配置相应的 reasoning parser、thinking 和 generation defaults。
 在复制的配方中填入教师 endpoint 和 `model.safetensors` 的 SHA-256。
@@ -227,5 +227,5 @@ worldline factory run "$RECIPE" --resume
 `coverage.json` 可按来源核查，`samples` 给出最终训练准入数。
 工厂复用同一份批次状态，已评分的 0 和 1 均跳过重采。
 可重试基础设施故障保留原 attempt，失败及替代记录退出 SFT 准入。
-合格轨迹可通过通用 handoff 导出。Qwen3.5 视觉训练已完成一次本地 smoke。另一个 SmolVLM2
-检查验证了模型 adapter、双图输入和原生控制器的多轮交接，没有验证该模型的 SFT 更新。
+合格轨迹可通过通用 handoff 导出。SmolVLM2 已使用工厂导出的成功轨迹完成可恢复视觉 SFT。
+训练和闭环评测结果见 [最终模型验收](acceptance.md#libero-视觉闭环)。
