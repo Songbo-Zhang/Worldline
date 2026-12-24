@@ -1,4 +1,4 @@
-"""Collect canonical-action LIBERO rollouts with exact vLLM sampling records."""
+"""Collect held-out LIBERO rollouts for paired evaluation."""
 
 import argparse
 import base64
@@ -14,8 +14,6 @@ from worldline.adapters.rua.model import RUAObservation, get_rua_agent_adapter
 from worldline.adapters.rua.libero_session import LiberoScene, case_hash
 from worldline.errors import InvalidAction
 from worldline.run import write_json
-
-sampled_tokens = get_rua_agent_adapter("qwen3-thinking").sampled_tokens
 
 
 def public_messages(messages, directory):
@@ -38,11 +36,11 @@ def public_messages(messages, directory):
         yield {**message, "content": content}
 
 
-def chat(endpoint, model, messages, directory, seed, budget, adapter, training):
+def chat(endpoint, model, messages, directory, seed, budget, adapter):
     payload = {
         "model": model,
         "messages": list(public_messages(messages, directory)),
-        **adapter.request_options(seed=seed, budget=budget, training=training),
+        **adapter.request_options(seed=seed, budget=budget, training=False),
     }
     request = urllib.request.Request(
         endpoint.rstrip("/") + "/v1/chat/completions",
@@ -119,10 +117,7 @@ def episode(args, case, state_hash, sample):
     turns = 0
     generated = previous_prompt = 0
     started = time.monotonic()
-    training = args.split == "train"
     adapter = get_rua_agent_adapter(args.model_adapter)
-    if training and not adapter.supports_logprobs:
-        raise ValueError(f"model adapter {adapter.name} cannot provide training log probabilities")
     row["model_adapter"] = adapter.name
     row["model_adapter_version"] = adapter.version
     row["action_contract"] = "worldline.rua.pose-action/1"
@@ -173,7 +168,7 @@ def episode(args, case, state_hash, sample):
                     raise ValueError("model adapter changed the number of canonical camera frames")
                 archived_observation = {**request_observation, "content": archived_content}
                 messages.append(archived_observation)
-                response = chat(args.endpoint, args.model, messages, directory, seed, budget, adapter, training)
+                response = chat(args.endpoint, args.model, messages, directory, seed, budget, adapter)
                 turns += 1
                 choice = response["choices"][0]
                 usage = response["usage"]
@@ -189,14 +184,6 @@ def episode(args, case, state_hash, sample):
                     "max_tokens": budget,
                     "finish_reason": choice["finish_reason"],
                 }
-                if training:
-                    prompt_ids, response_ids, logprobs = adapter.sampled_tokens(response)
-                    record.update(
-                        prompt_ids=prompt_ids,
-                        response_ids=response_ids,
-                        old_logprobs=logprobs,
-                        response_mask=[1] * len(response_ids),
-                    )
                 try:
                     action = adapter.parse_action(
                         assistant["content"],
@@ -261,7 +248,7 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--policy-sha256", required=True)
     parser.add_argument("--split-manifest", type=Path, required=True)
-    parser.add_argument("--split", choices=["train", "evaluation"], required=True)
+    parser.add_argument("--split", choices=["evaluation"], required=True)
     parser.add_argument("--cases", type=Path, help="JSON array selecting cases from the declared split")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=1)

@@ -4,9 +4,9 @@
 
 Move the Worldline LIBERO online GRPO path from its custom rollout and optimizer runner to verl's agent-loop and trainer orchestration while keeping LIBERO episode state and trusted rewards in Worldline.
 
-## Current boundary
+## Boundary before migration
 
-Worldline already provides `EpisodeRegistry`, `EpisodeClient`, and a `WorldlineEnvironmentTool` implementation for verl's `BaseTool`. The current LIBERO GRPO entry point still launches `grpo_rollout.py` workers, samples through separate vLLM endpoints, records prompt/response token IDs and log probabilities, then invokes `grpo_update.py` for a custom GRPO optimizer step. The existing tool adapter has lifecycle tests but is not used by this LIBERO runner.
+Worldline already provides `EpisodeRegistry`, `EpisodeClient`, and a `WorldlineEnvironmentTool` implementation for verl's `BaseTool`. The former LIBERO GRPO entry point launched `grpo_rollout.py` workers, sampled through separate vLLM endpoints, recorded prompt/response token IDs and log probabilities, then invoked `grpo_update.py` for a custom GRPO optimizer step. The existing tool adapter has lifecycle tests but is not used by this LIBERO runner.
 
 ## Proposed architecture
 

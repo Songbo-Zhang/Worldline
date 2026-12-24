@@ -175,7 +175,7 @@ def run(cfg, root, gpus, base, updated, cancelled, *, retry_unscorable=False, se
                     env = backend_env({**cfg["sim_env"], "XDG_RUNTIME_DIR": str(xdg)})
                     command = [
                         cfg["sim_python"],
-                        str(Path(__file__).with_name("grpo_rollout.py")),
+                        str(Path(__file__).with_name("eval_rollout.py")),
                         "--model-adapter",
                         adapter.name,
                         "--endpoint",

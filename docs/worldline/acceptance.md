@@ -86,4 +86,8 @@ verl 自带的 FSDP merger 导出，在新的推理进程重载并获得 LIBERO 
 六条训练轨迹均得到有效 0 分，两个 checkpoint 的 AdamW 一阶矩均为零。
 这次运行验证了采样、optimizer 执行、保存、恢复与导出。第 2 步发布后，
 trainer 的采样版本统计报错，已补齐版本范围并通过 AgentLoop 回归检查。
-仍需使用有混合奖励的真实训练批次验收非零策略梯度并完成冻结 Spatial 配对复评。
+随后在候选运行配置中使用 TurboRUA-RL checkpoint，在 LIBERO Spatial 上运行
+verl LoRA GRPO。该次验收取消了模型动作平移的 ±20 cm 校验，并使用分块输出头。
+作业从第 2 步恢复后完成第 8 步并以退出码 0 结束。第 3、4、5、6、8 步均有
+组内混合奖励、非零梯度和 LoRA 参数变化。第 7 步全组奖励为 0，梯度为 0。
+最终 checkpoint 的冻结 Spatial 配对复评仍待完成。

@@ -2,7 +2,6 @@
   "model_adapter": "qwen3-thinking",
   "base_model": "/path/to/epoch_1",
   "base_sha256": "REPLACE_WITH_MODEL_SAFETENSORS_SHA256",
-  "steps": 3,
   "split_manifest": {
     "train": [
       ["libero_spatial", 6, 1],
@@ -119,24 +118,8 @@
       ["libero_spatial", 9, 48]
     ]
   },
-  "turns": 80,
-  "turn_tokens": 16384,
-  "episode_tokens": 65536,
-  "context": 98304,
-  "samples": 3,
-  "workers": 6,
-  "cases_per_wave": 2,
-  "minimum_valid": 3,
-  "minimum_mixed_groups": 1,
-  "rank": 8,
-  "learning_rate": 0.0001,
-  "clip": 0.2,
-  "seed": 64,
   "vllm": "/path/to/serving-env/bin/vllm",
-  "rollout_gpu": 0,
-  "learner_gpu": 0,
   "sim_python": "/path/to/libero-env/bin/python",
-  "learner_python": "/path/to/learner-env/bin/python",
   "sim_env": {
     "PYTHONPATH": ".",
     "LIBERO_CONFIG_PATH": "/path/to/libero-config",
@@ -151,22 +134,6 @@
     "HF_HUB_OFFLINE": "1",
     "VLLM_USE_FLASHINFER_SAMPLER": "0",
     "OMP_NUM_THREADS": "1"
-  },
-  "learner_env": {
-    "HF_HUB_OFFLINE": "1",
-    "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
-    "OMP_NUM_THREADS": "2"
-  },
-  "provenance": {
-    "turborua_revision": "742b00148a5af9113363fac0a7cffbd7c36c4d7a",
-    "libero_revision": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
-    "initial_policy": "Qwen3.5-4B epoch-1",
-    "vllm": "0.29.0",
-    "torch": "2.13.0+cu129",
-    "transformers": "5.10.4",
-    "mujoco": "2.3.7",
-    "robosuite": "1.4.0",
-    "protocol": "Worldline canonical pose action with the Qwen3 thinking adapter"
   },
   "evaluation": {
     "turns": 220,

@@ -210,8 +210,8 @@ worldline factory build examples/data-factory/libero/recipe.toml
 实际采集前，设置 `WORLDLINE_LIBERO_PYTHON` 指向包含 LIBERO 和 MuJoCo/robosuite
 依赖的独立解释器，配置 `LIBERO_CONFIG_PATH`、`PYTHONPATH` 和 EGL 变量。这些为 worker
 部署设置。EGL 和软件渲染标记须与所用清单的 `backend.renderer` 一致。
-[GRPO 示例](../../examples/integrations/libero/grpo.example.json)列出了渲染和模型服务参数。
-GRPO 示例使用独立 vLLM 进程加载 Qwen 教师，并配置相应的 reasoning parser、thinking 和 generation defaults。
+[配对评测示例](../../examples/integrations/libero/paired-eval.example.json)列出了渲染和模型服务参数。
+评测使用独立 vLLM 进程，并配置 Qwen 的 reasoning parser、thinking 和 generation defaults。
 在复制的配方中填入教师 endpoint 和 `model.safetensors` 的 SHA-256。
 保持清单及 recipe 的相对路径，或者填写绝对路径。生成后的 catalog 可相对任务根移动。
 
