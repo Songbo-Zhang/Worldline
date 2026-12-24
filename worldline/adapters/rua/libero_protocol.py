@@ -8,7 +8,12 @@ import re
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
-from worldline.adapters.rua.model import CANONICAL_POSE_SCHEMA, RUAObservation, validate_canonical_pose_action
+from worldline.adapters.rua.model import (
+    CANONICAL_POSE_SCHEMA,
+    RUAObservation,
+    is_finite_pose_value,
+    validate_canonical_pose_action,
+)
 from worldline.errors import InvalidAction
 
 _JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
@@ -134,7 +139,7 @@ class BasePoseJSONAdapter:
     """Model-neutral JSON mapping from canonical RUA observations to pose actions."""
 
     name = "base-pose-json"
-    version = "worldline.rua.model.base-pose-json/1"
+    version = "worldline.rua.model.base-pose-json/2"
     context_reserve = 2048
     supports_logprobs = False
     action_schema = CANONICAL_POSE_SCHEMA
@@ -195,7 +200,7 @@ class QwenThinkingPoseAdapter(BasePoseJSONAdapter):
     """Compatibility adapter for Qwen checkpoints trained on the named-arm pose format."""
 
     name = "qwen3-thinking"
-    version = "worldline.rua.model.qwen-thinking-pose/1"
+    version = "worldline.rua.model.qwen-thinking-pose/2"
     context_reserve = 2048
     supports_logprobs = True
     canonical_action_schema = CANONICAL_POSE_SCHEMA
@@ -205,12 +210,8 @@ class QwenThinkingPoseAdapter(BasePoseJSONAdapter):
             "arm": {
                 "type": "object",
                 "properties": {
-                    key: {
-                        "type": "number",
-                        "minimum": -20 if key in {"x", "y", "z"} else -0.5,
-                        "maximum": 20 if key in {"x", "y", "z"} else 0.5,
-                    }
-                    for key in ("x", "y", "z", "roll", "pitch", "yaw")
+                    **{key: {"type": "number"} for key in ("x", "y", "z")},
+                    **{key: {"type": "number", "minimum": -0.5, "maximum": 0.5} for key in ("roll", "pitch", "yaw")},
                 },
                 "required": ["x", "y", "z", "roll", "pitch", "yaw"],
                 "additionalProperties": False,
@@ -285,11 +286,7 @@ class QwenThinkingPoseAdapter(BasePoseJSONAdapter):
             or set(arm) != {"x", "y", "z", "roll", "pitch", "yaw"}
             or not isinstance(gripper, Mapping)
             or set(gripper) != {"width"}
-            or any(
-                type(value) not in {int, float} or not math.isfinite(value)
-                for value in (*arm.values(), *gripper.values())
-            )
-            or any(not -20 <= arm[key] <= 20 for key in ("x", "y", "z"))
+            or any(not is_finite_pose_value(value) for value in (*arm.values(), *gripper.values()))
             or any(not -0.5 <= arm[key] <= 0.5 for key in ("roll", "pitch", "yaw"))
             or not -8 <= gripper["width"] <= 8
         ):

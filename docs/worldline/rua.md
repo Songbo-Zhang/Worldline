@@ -228,8 +228,8 @@ PYTHONPATH=. python examples/integrations/libero/reference_pick.py
 固定在当时的实测位姿，停稳后返回。制动计入单目标和整局预算，回执残差仍以
 原请求目标为准。模型收到简化回执，逐轮日志保留完整反馈。
 
-对以底座原点为位置基准、使用宽幅动作的 TurboRUA 数据训练版本，可通过
-`--wide-base-origin --pose-prompt <checkpoint-prompt>` 使用对应的模型接口。
+对以底座原点为位置基准、使用宽幅旋转动作的 TurboRUA 数据训练版本，可通过
+`--wide-base-origin --pose-prompt <checkpoint-prompt>` 使用对应的模型接口。此模式的平移同样接受有限数值。
 此前的 Spatial 评测使用以下预算，其余解码和上下文参数按评测计划固定。
 
 ```text
@@ -289,13 +289,15 @@ native LIBERO 环境通过独立 simulator Python 调用官方 LIBERO `OffScreen
 持有完整 scene 生命周期，并直接使用 Worldline 的 `execute_pose` 控制器。环境 adapter
 不导入 TurboRUA。数据工厂清单记录 LIBERO、MuJoCo、robosuite、renderer 及
 Worldline 控制器代码摘要。
+使用新版控制器运行已有的 LIBERO 工厂任务时，请按新版来源清单重新生成任务包，
+使任务记录的控制器摘要与实际运行版本一致。
 历史 GRPO 轨迹可以按原记录学习和审计。旧计划使用独立输出目录留存，缺少协议版本的
 历史评测需要新采样才能进入版本化的配对报告。
 
 | 项目 | `worldline.rua.pose-action/1` |
 | --- | --- |
 | 观测 | Panda world-frame pose（厘米与弧度）、实测 gripper width、上一步执行反馈、agentview 和 wrist RGB 图像。模型 adapter 决定具体 VLM 消息格式。 |
-| canonical action | `{"translation_world_cm":[0,0,0],"rotation_world_axis_angle_rad":[0,0,0],"gripper":"hold"}`。平移和 axis-angle 分量以世界坐标系表示，gripper 为 hold、open 或 close。 |
+| canonical action | `{"translation_world_cm":[0,0,0],"rotation_world_axis_angle_rad":[0,0,0],"gripper":"hold"}`。平移为有限的世界坐标系厘米增量，由控制器在每个目标的步数预算内执行。axis-angle 采用世界坐标系，gripper 为 hold、open 或 close。 |
 | 模型输出 | 由所选 adapter 定义和解析。Qwen compatibility adapter 接收 named-arm RPY/width action，并转换为 canonical action。 |
 | 控制反馈 | 后续观测包含实际 pose、控制步数、目标误差、gripper 状态及 reached/stopped/timeout/budget/done 等状态。Spatial 每局最多 220 个原生控制步。 |
 | 终止 | 无合法动作或 `finish_reason=length` 时终止当前尝试，未执行该动作。轮次、token、控制步预算耗尽或环境终止时对最终状态判分。可信 `check_success` 给出 1 或 0。模拟器丢失或模型服务故障产生不可评分记录。 |

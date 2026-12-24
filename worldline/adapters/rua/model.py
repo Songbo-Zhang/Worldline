@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib.metadata import entry_points
+from sys import float_info
 from typing import Any, Protocol, runtime_checkable
 
 from worldline.errors import InvalidAction
@@ -132,7 +133,7 @@ CANONICAL_POSE_SCHEMA = {
     "properties": {
         "translation_world_cm": {
             "type": "array",
-            "items": {"type": "number", "minimum": -20, "maximum": 20},
+            "items": {"type": "number"},
             "minItems": 3,
             "maxItems": 3,
         },
@@ -149,6 +150,11 @@ CANONICAL_POSE_SCHEMA = {
 }
 
 
+def is_finite_pose_value(value: Any) -> bool:
+    # Compare before conversion so oversized JSON integers are rejected cleanly.
+    return type(value) in {int, float} and -float_info.max <= value <= float_info.max
+
+
 def validate_canonical_pose_action(action: Mapping[str, Any]) -> dict:
     if not isinstance(action, Mapping) or set(action) != set(CANONICAL_POSE_SCHEMA["required"]):
         raise InvalidAction("expected canonical translation, rotation and gripper fields")
@@ -157,9 +163,9 @@ def validate_canonical_pose_action(action: Mapping[str, Any]) -> dict:
     if (
         not isinstance(translation, (list, tuple))
         or len(translation) != 3
-        or any(type(value) not in {int, float} or not -20 <= value <= 20 for value in translation)
+        or any(not is_finite_pose_value(value) for value in translation)
     ):
-        raise InvalidAction("canonical world translation must contain three values in [-20, 20] cm")
+        raise InvalidAction("canonical world translation must contain three finite values in cm")
     if (
         not isinstance(rotation, (list, tuple))
         or len(rotation) != 3
@@ -169,7 +175,7 @@ def validate_canonical_pose_action(action: Mapping[str, Any]) -> dict:
     if action["gripper"] not in {"hold", "open", "close"}:
         raise InvalidAction("canonical gripper must be hold, open or close")
     return {
-        "translation_world_cm": list(translation),
+        "translation_world_cm": [float(value) for value in translation],
         "rotation_world_axis_angle_rad": list(rotation),
         "gripper": action["gripper"],
     }

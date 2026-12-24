@@ -5,6 +5,7 @@ import json
 import math
 import re
 
+from worldline.adapters.rua.model import is_finite_pose_value
 from worldline.errors import InvalidAction
 
 PROTOCOL = "worldline.libero-feedback/0.1"
@@ -74,7 +75,7 @@ def camera_axes(camera_position, camera_rotation, position, *, wrist=False):
     return result
 
 
-POSE_PROTOCOL = "worldline.libero-pose/0.3"
+POSE_PROTOCOL = "worldline.libero-pose/0.4"
 TRANSLATION = ("dx_cm", "dy_cm", "dz_cm")
 ROTATION = ("rx_rad", "ry_rad", "rz_rad")
 GRIPPER = {"hold": 0, "open": -1, "close": 1}
@@ -87,7 +88,6 @@ POSE_INSTRUCTIONS = (
     "Return one JSON object with dx_cm, dy_cm, dz_cm, rx_rad, ry_rad, rz_rad and gripper. "
     "State position and gripper width are in centimeters. State orientation is an axis-angle vector in radians. "
     "Translation is relative to the current end effector along world axes, with +z up. "
-    "Each translation component must be between -20 and 20 centimeters. "
     "The rotation vector uses world axes, with each component between -0.5 and 0.5 radians. "
     'Gripper must be "hold", "open" or "close". '
     "Use the image-axis hints to align with the target and the execution feedback to adjust the next action. "
@@ -126,8 +126,8 @@ def pose_request_options(reasoning, action_format):
     return options
 
 
-def parse_pose(content, *, final_block=False, translation_limit=20, rotation_limit=0.5):
-    """Read a bounded Cartesian target offset with an explicit gripper command."""
+def parse_pose(content, *, final_block=False, rotation_limit=0.5):
+    """Read a finite Cartesian target offset with an explicit gripper command."""
     if final_block:
         text = content.strip() if isinstance(content, str) else ""
         match = re.search(r"(?:^|\n)```json\r?\n([^`]+)\r?\n```$", text)
@@ -138,16 +138,18 @@ def parse_pose(content, *, final_block=False, translation_limit=20, rotation_lim
     fields = (*TRANSLATION, *ROTATION)
     if not isinstance(action, dict) or action.keys() != {*fields, "gripper"}:
         raise InvalidAction("return the seven named pose fields")
-    for key, limit in zip(fields, (translation_limit,) * 3 + (rotation_limit,) * 3, strict=True):
-        value = action[key]
-        if type(value) not in {int, float} or not -limit <= value <= limit:
-            raise InvalidAction(f"{key} must be between {-limit} and {limit}")
+    for key in fields:
+        if not is_finite_pose_value(action[key]):
+            raise InvalidAction(f"{key} must be a finite number")
+    for key in ROTATION:
+        if not -rotation_limit <= action[key] <= rotation_limit:
+            raise InvalidAction(f"{key} must be between {-rotation_limit} and {rotation_limit}")
     if not isinstance(action["gripper"], str) or action["gripper"] not in GRIPPER:
         raise InvalidAction("gripper must be hold, open or close")
     return action
 
 
-STABLE_POSE_PROTOCOL = "worldline.libero-pose-stable/0.3"
+STABLE_POSE_PROTOCOL = "worldline.libero-pose-stable/0.4"
 STABLE_POSE_TARGET_STEPS = 50
 STABLE_POSE_STALL_STEPS = 6
 STABLE_POSE_INSTRUCTIONS = POSE_INSTRUCTIONS.replace(
@@ -439,4 +441,4 @@ def base_origin_feedback(feedback, state, origin):
 
 
 def parse_wide_pose(content, *, final_block=False):
-    return parse_pose(content, final_block=final_block, translation_limit=60, rotation_limit=3.2)
+    return parse_pose(content, final_block=final_block, rotation_limit=3.2)

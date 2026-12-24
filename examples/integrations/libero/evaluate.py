@@ -461,7 +461,7 @@ def main():
     parser.add_argument("--render-on-demand", action="store_true", help="Render only when requesting a policy action")
     parser.add_argument("--trace-control", action="store_true", help="Record native pose control steps in the trace")
     parser.add_argument(
-        "--wide-base-origin", action="store_true", help="Use wide pose actions and base-origin observations"
+        "--wide-base-origin", action="store_true", help="Use base-origin observations and a wider rotation range"
     )
     parser.add_argument("--target-steps", type=int, help="Per-target pose control-step budget for native mode")
     parser.add_argument("--context-tokens", type=int, help="Prompt plus completion budget per request")

@@ -35,7 +35,7 @@ class RUAModelAdapterTest(unittest.TestCase):
     def test_model_adapter_maps_model_text_to_environment_canonical_action(self):
         adapter = get_rua_agent_adapter("base-pose-json")
         action = adapter.parse_action(
-            '```json\n{"translation_world_cm":[2,0,-1],"rotation_world_axis_angle_rad":[0,0,0],"gripper":"close"}\n```',
+            '```json\n{"translation_world_cm":[2,0,-25],"rotation_world_axis_angle_rad":[0,0,0],"gripper":"close"}\n```',
             finish_reason="stop",
             observation=self.observation(),
             action_schema=adapter.action_schema,
@@ -43,13 +43,13 @@ class RUAModelAdapterTest(unittest.TestCase):
         self.assertEqual(
             action,
             {
-                "translation_world_cm": [2.0, 0.0, -1.0],
+                "translation_world_cm": [2.0, 0.0, -25.0],
                 "rotation_world_axis_angle_rad": [0.0, 0.0, 0.0],
                 "gripper": "close",
             },
         )
-        self.assertEqual(adapter.version, "worldline.rua.model.base-pose-json/1")
-        content = '```json\n{"translation_world_cm":[200,0,0],"rotation_world_axis_angle_rad":[0,0,0],'
+        self.assertEqual(adapter.version, "worldline.rua.model.base-pose-json/2")
+        content = '```json\n{"translation_world_cm":[1e999,0,0],"rotation_world_axis_angle_rad":[0,0,0],'
         content += '"gripper":"hold"}\n```'
         with self.assertRaises(InvalidAction):
             adapter.parse_action(
@@ -59,7 +59,7 @@ class RUAModelAdapterTest(unittest.TestCase):
     def test_qwen_reasoning_adapter_maps_legacy_checkpoint_action_to_canonical_pose(self):
         adapter = get_rua_agent_adapter("qwen3-thinking")
         action = adapter.parse_action(
-            '```json\n{"arm":{"x":2,"y":0,"z":-1,"roll":0,"pitch":0,"yaw":0},"gripper":{"width":-1}}\n```',
+            '```json\n{"arm":{"x":2,"y":0,"z":-25,"roll":0,"pitch":0,"yaw":0},"gripper":{"width":-1}}\n```',
             finish_reason="stop",
             observation=RUAObservation(
                 {"position_cm": [0, 0, 0]},
@@ -73,7 +73,7 @@ class RUAModelAdapterTest(unittest.TestCase):
         self.assertEqual(
             action,
             {
-                "translation_world_cm": [2.0, 0.0, -1.0],
+                "translation_world_cm": [2.0, 0.0, -25.0],
                 "rotation_world_axis_angle_rad": [0.0, 0.0, 0.0],
                 "gripper": "close",
             },
@@ -82,7 +82,7 @@ class RUAModelAdapterTest(unittest.TestCase):
             adapter.request_options(seed=5, budget=128, training=True)["chat_template_kwargs"]["enable_thinking"]
         )
 
-    def test_adapter_rejects_truncated_or_unbounded_actions(self):
+    def test_adapter_rejects_truncated_actions(self):
         adapter = get_rua_agent_adapter("base-pose-json")
         with self.assertRaisesRegex(InvalidAction, "truncated"):
             adapter.parse_action(

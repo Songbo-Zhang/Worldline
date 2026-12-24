@@ -53,7 +53,7 @@ def main():
         def move(target, grip):
             nonlocal obs, remaining
             delta = (target - obs["robot0_eef_pos"]) * 100
-            action = dict(zip(TRANSLATION, np.clip(delta, -20, 20).tolist(), strict=True))
+            action = dict(zip(TRANSLATION, delta.tolist(), strict=True))
             action.update(rx_rad=0, ry_rad=0, rz_rad=0, gripper=grip)
             obs, _, feedback = execute_pose(
                 env,

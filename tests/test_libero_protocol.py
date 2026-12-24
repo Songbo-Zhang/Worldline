@@ -31,10 +31,20 @@ class LiberoProtocolTest(unittest.TestCase):
     def test_pose_action_validates_units_and_gripper(self):
         from worldline.adapters.rua.libero import parse_pose
 
-        value = '{"dx_cm":4,"dy_cm":0,"dz_cm":-2,"rx_rad":0,"ry_rad":0,"rz_rad":0,"gripper":"hold"}'
-        self.assertEqual(parse_pose(value)["dx_cm"], 4)
+        value = '{"dx_cm":4,"dy_cm":0,"dz_cm":-26,"rx_rad":0,"ry_rad":0,"rz_rad":0,"gripper":"hold"}'
+        self.assertEqual(parse_pose(value)["dz_cm"], -26)
+        with self.assertRaises(InvalidAction):
+            parse_pose(value.replace("-26", "1e999"))
         with self.assertRaises(InvalidAction):
             parse_pose(value.replace('"hold"', '"toggle"'))
+
+    def test_wide_pose_accepts_long_translation_and_preserves_rotation_range(self):
+        from worldline.adapters.rua.libero import parse_wide_pose
+
+        value = '{"dx_cm":65,"dy_cm":0,"dz_cm":0,"rx_rad":3,"ry_rad":0,"rz_rad":0,"gripper":"hold"}'
+        self.assertEqual(parse_wide_pose(value)["dx_cm"], 65)
+        with self.assertRaises(InvalidAction):
+            parse_wide_pose(value.replace('"rx_rad":3', '"rx_rad":4'))
 
     def test_native_pose_defaults_and_overrides(self):
         from worldline.adapters.rua.libero import native_pose_limits
