@@ -202,7 +202,7 @@ class LiberoGrpoTest(unittest.TestCase):
             self.assertEqual(len(list(folder.parent.glob("sample-0.attempt-*"))), 1)
 
     def test_child_timeout_reaps_launched_process(self):
-        run = importlib.import_module("examples.integrations.libero.grpo_run")
+        run = importlib.import_module("examples.integrations.libero.eval_process")
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "child.log"
             with self.assertRaisesRegex(TimeoutError, "wall deadline"):
